@@ -194,6 +194,120 @@ class TestOdooAPI(unittest.TestCase):
         self.assertIn("Rahul A B", args[3]["email_values"]["body_html"])
         self.assertIn("https://www.obaidgases.com", args[3]["email_values"]["body_html"])
 
+    def test_customer_outstanding_lines_monthly_breakdown(self):
+        from app.odoo.email_tracker import EmailTrackerService
+        mock_odoo = MagicMock()
+        mock_odoo.search_read.side_effect = [
+            # partner.outstanding record
+            [{
+                "id": 5,
+                "name": "Ajman Hotel Group F.Z.E",
+                "original_amount": 5000.0,
+                "outstanding_amount": 3500.0,
+                "due_amount": 3500.0,
+                "overdue_amount": 2000.0,
+                "email": "ap@hotelajman.com",
+                "outstanding_lines": [10, 11, 12],
+            }],
+            # partner.outstanding.line records across two different months
+            [
+                {
+                    "id": 10,
+                    "name": "INV/2026/001",
+                    "date": "2026-07-15",
+                    "due_date": "2026-07-31",
+                    "invoice_amount": 2000.0,
+                    "outstanding_amount": 2000.0,
+                    "days": -45,  # overdue
+                },
+                {
+                    "id": 11,
+                    "name": "INV/2026/002",
+                    "date": "2026-08-10",
+                    "due_date": "2026-08-31",
+                    "invoice_amount": 1500.0,
+                    "outstanding_amount": 1000.0,
+                    "days": 10,  # current
+                },
+                {
+                    "id": 12,
+                    "name": "INV/2026/003",
+                    "date": "2026-08-20",
+                    "due_date": "2026-08-31",
+                    "invoice_amount": 1500.0,
+                    "outstanding_amount": 500.0,
+                    "days": 5,  # current
+                },
+            ],
+        ]
+
+        service = EmailTrackerService(client=mock_odoo)
+        result = service.get_customer_outstanding_lines(5)
+
+        self.assertEqual(result["customer_name"], "Ajman Hotel Group F.Z.E")
+        self.assertEqual(result["outstanding_amount"], 3500.0)
+        self.assertEqual(len(result["monthly_breakdown"]), 2)
+
+        # Month 1: August 2026 (1000 + 500 = 1500 pending)
+        aug_month = next(m for m in result["monthly_breakdown"] if m["month_key"] == "2026-08")
+        self.assertEqual(aug_month["month_label"], "August 2026")
+        self.assertEqual(aug_month["total_pending"], 1500.0)
+        self.assertEqual(aug_month["invoices_count"], 2)
+        self.assertEqual(aug_month["overdue_pending"], 0.0)
+        self.assertEqual(aug_month["percentage_of_total"], 42.9)
+
+        # Month 2: July 2026 (2000 pending, overdue)
+        jul_month = next(m for m in result["monthly_breakdown"] if m["month_key"] == "2026-07")
+        self.assertEqual(jul_month["month_label"], "July 2026")
+        self.assertEqual(jul_month["total_pending"], 2000.0)
+        self.assertEqual(jul_month["invoices_count"], 1)
+        self.assertEqual(jul_month["overdue_pending"], 2000.0)
+        self.assertEqual(jul_month["percentage_of_total"], 57.1)
+
+    @patch("app.routers.email_tracker.email_tracker_service.get_customer_outstanding_lines")
+    def test_get_monthly_pending_endpoint(self, mock_get_lines):
+        mock_get_lines.return_value = {
+            "outstanding_id": 5,
+            "customer_name": "Ajman Hotel Group F.Z.E",
+            "email": "ap@hotelajman.com",
+            "original_amount": 5000.0,
+            "outstanding_amount": 3500.0,
+            "due_amount": 3500.0,
+            "overdue_amount": 2000.0,
+            "invoices": [],
+            "monthly_breakdown": [
+                {
+                    "month_key": "2026-08",
+                    "month_label": "August 2026",
+                    "total_pending": 1500.0,
+                    "total_invoiced": 3000.0,
+                    "overdue_pending": 0.0,
+                    "current_pending": 1500.0,
+                    "invoices_count": 2,
+                    "percentage_of_total": 42.9,
+                },
+                {
+                    "month_key": "2026-07",
+                    "month_label": "July 2026",
+                    "total_pending": 2000.0,
+                    "total_invoiced": 2000.0,
+                    "overdue_pending": 2000.0,
+                    "current_pending": 0.0,
+                    "invoices_count": 1,
+                    "percentage_of_total": 57.1,
+                },
+            ],
+        }
+
+        response = self.client.get("/api/v1/emails/monthly-pending/5")
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data["customer_name"], "Ajman Hotel Group F.Z.E")
+        self.assertEqual(data["total_outstanding"], 3500.0)
+        self.assertEqual(len(data["monthly_breakdown"]), 2)
+        self.assertEqual(data["monthly_breakdown"][0]["month_label"], "August 2026")
+        self.assertEqual(data["monthly_breakdown"][0]["total_pending"], 1500.0)
+
 
 if __name__ == "__main__":
     unittest.main()

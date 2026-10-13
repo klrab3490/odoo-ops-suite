@@ -49,6 +49,30 @@ def get_outstanding_lines(outstanding_id: int):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@router.get("/monthly-pending/{outstanding_id}", summary="Get Monthly Pending Balance Breakdown for a Company")
+def get_monthly_pending(outstanding_id: int):
+    """
+    Returns month-by-month aggregation of pending dues for a specific company,
+    showing how much is pending under that company in each month (e.g. July 2026, August 2026).
+    """
+    try:
+        data = email_tracker_service.get_customer_outstanding_lines(outstanding_id)
+        return {
+            "outstanding_id": data["outstanding_id"],
+            "customer_name": data["customer_name"],
+            "email": data["email"],
+            "total_outstanding": data["outstanding_amount"],
+            "total_overdue": data["overdue_amount"],
+            "monthly_breakdown": data["monthly_breakdown"],
+            "invoices": data["invoices"],
+        }
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        logger.error(f"Error fetching monthly breakdown for ID {outstanding_id}: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @router.get("/check-all-sent", summary="Quick Check: Were All Emails Sent?")
 def check_all_emails_sent(
     min_balance: float = Query(0.01, description="Minimum balance filter"),

@@ -431,15 +431,65 @@ class EmailTrackerService:
                     "days_overdue": days_overdue,
                 })
 
+        total_outstanding = float(rec.get("outstanding_amount") or 0.0)
+
+        # Monthly aggregation of pending dues
+        monthly_map: Dict[str, Dict[str, Any]] = {}
+        for line in lines:
+            raw_date = line.get("invoice_date") or line.get("due_date") or ""
+            if raw_date and len(raw_date) >= 7:
+                month_key = raw_date[:7]
+                try:
+                    dt = datetime.strptime(month_key, "%Y-%m")
+                    month_label = dt.strftime("%B %Y")
+                except Exception:
+                    month_label = month_key
+            else:
+                month_key = "unknown"
+                month_label = "Unspecified Date"
+
+            if month_key not in monthly_map:
+                monthly_map[month_key] = {
+                    "month_key": month_key,
+                    "month_label": month_label,
+                    "total_pending": 0.0,
+                    "total_invoiced": 0.0,
+                    "overdue_pending": 0.0,
+                    "current_pending": 0.0,
+                    "invoices_count": 0,
+                    "invoices": [],
+                }
+
+            entry = monthly_map[month_key]
+            entry["total_pending"] += line["outstanding_amount"]
+            entry["total_invoiced"] += line["invoice_amount"]
+            if line["is_overdue"]:
+                entry["overdue_pending"] += line["outstanding_amount"]
+            else:
+                entry["current_pending"] += line["outstanding_amount"]
+            entry["invoices_count"] += 1
+            entry["invoices"].append(line)
+
+        monthly_breakdown = sorted(monthly_map.values(), key=lambda x: x["month_key"], reverse=True)
+        for m in monthly_breakdown:
+            m["total_pending"] = round(m["total_pending"], 2)
+            m["total_invoiced"] = round(m["total_invoiced"], 2)
+            m["overdue_pending"] = round(m["overdue_pending"], 2)
+            m["current_pending"] = round(m["current_pending"], 2)
+            m["percentage_of_total"] = (
+                round((m["total_pending"] / total_outstanding * 100), 1) if total_outstanding > 0 else 0.0
+            )
+
         return {
             "outstanding_id": outstanding_id,
             "customer_name": rec["name"],
             "email": rec.get("email"),
             "original_amount": float(rec.get("original_amount") or 0.0),
-            "outstanding_amount": float(rec.get("outstanding_amount") or 0.0),
+            "outstanding_amount": total_outstanding,
             "due_amount": float(rec.get("due_amount") or 0.0),
             "overdue_amount": float(rec.get("overdue_amount") or 0.0),
             "invoices": lines,
+            "monthly_breakdown": monthly_breakdown,
         }
 
 
