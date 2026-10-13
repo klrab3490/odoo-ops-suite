@@ -34,6 +34,21 @@ def audit_outstanding_customers(
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@router.get("/outstanding-lines/{outstanding_id}", summary="Get Unpaid Invoices Breakdown for Customer")
+def get_outstanding_lines(outstanding_id: int):
+    """
+    Returns the itemized unpaid invoices for a specific customer on credit,
+    including invoice number, invoice date, due date, amount, and days overdue.
+    """
+    try:
+        return email_tracker_service.get_customer_outstanding_lines(outstanding_id)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        logger.error(f"Error fetching invoices for ID {outstanding_id}: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @router.get("/check-all-sent", summary="Quick Check: Were All Emails Sent?")
 def check_all_emails_sent(
     min_balance: float = Query(0.01, description="Minimum balance filter"),

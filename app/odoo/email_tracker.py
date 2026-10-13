@@ -53,7 +53,7 @@ class EmailTrackerService:
             domain=[("outstanding_amount", ">=", min_balance)],
             fields=[
                 "id", "name", "partner_id", "email", "mobile",
-                "original_amount", "outstanding_amount", "due_amount", "overdue_amount"
+                "original_amount", "outstanding_amount", "due_amount", "overdue_amount", "outstanding_lines"
             ],
             order="outstanding_amount desc",
             limit=200,
@@ -104,13 +104,23 @@ class EmailTrackerService:
             rid = r["id"]
             cust_msgs = msgs_by_res.get(rid, [])
 
+            original_amt = float(r.get("original_amount") or 0.0)
+            outstanding_amt = float(r.get("outstanding_amount") or 0.0)
+            overdue_amt = float(r.get("overdue_amount") or 0.0)
+            due_amt = float(r.get("due_amount") or 0.0)
+            inv_count = len(r.get("outstanding_lines") or [])
+
             if not cust_msgs:
                 not_sent_list.append({
                     "outstanding_id": rid,
                     "partner_id": r["partner_id"][0] if r.get("partner_id") else None,
                     "customer_name": r["name"],
                     "email": r["email"] or None,
-                    "outstanding_balance": r["outstanding_amount"],
+                    "original_amount": round(original_amt, 2),
+                    "outstanding_balance": round(outstanding_amt, 2),
+                    "overdue_amount": round(overdue_amt, 2),
+                    "due_amount": round(due_amt, 2),
+                    "invoices_count": inv_count,
                     "reason": "Missing email address in Odoo" if not r["email"] else "Never sent yet",
                 })
             else:
@@ -127,7 +137,11 @@ class EmailTrackerService:
                     "partner_id": r["partner_id"][0] if r.get("partner_id") else None,
                     "customer_name": r["name"],
                     "email": r["email"],
-                    "outstanding_balance": r["outstanding_amount"],
+                    "original_amount": round(original_amt, 2),
+                    "outstanding_balance": round(outstanding_amt, 2),
+                    "overdue_amount": round(overdue_amt, 2),
+                    "due_amount": round(due_amt, 2),
+                    "invoices_count": inv_count,
                     "last_email_date": latest["date"],
                     "subject": latest["subject"],
                     "status": status_label,
@@ -393,6 +407,56 @@ class EmailTrackerService:
                 self.odoo.execute_kw("mail.mail", "send", [ids])
                 return {"success": True, "message": f"Directly sent {len(ids)} outgoing emails."}
             return {"success": True, "message": "No outgoing emails pending in queue."}
+
+    def get_customer_outstanding_lines(self, outstanding_id: int) -> Dict[str, Any]:
+        """
+        Retrieves the itemized breakdown of unpaid invoices/bills for a customer on credit.
+        """
+        recs = self.odoo.search_read(
+            "partner.outstanding",
+            domain=[("id", "=", outstanding_id)],
+            fields=["id", "name", "original_amount", "outstanding_amount", "due_amount", "overdue_amount", "email", "outstanding_lines"],
+            limit=1,
+        )
+        if not recs:
+            raise ValueError(f"partner.outstanding ID {outstanding_id} not found.")
+
+        rec = recs[0]
+        line_ids = rec.get("outstanding_lines") or []
+        lines = []
+
+        if line_ids:
+            lines_data = self.odoo.search_read(
+                "partner.outstanding.line",
+                domain=[("id", "in", line_ids)],
+                fields=["id", "name", "date", "due_date", "invoice_amount", "outstanding_amount", "days"],
+                order="due_date asc, id asc",
+            )
+            for ld in lines_data:
+                days_raw = ld.get("days") or 0
+                is_overdue = days_raw < 0
+                days_overdue = abs(days_raw) if is_overdue else 0
+                lines.append({
+                    "id": ld["id"],
+                    "invoice_number": ld.get("name") or f"INV#{ld['id']}",
+                    "invoice_date": ld.get("date") or "",
+                    "due_date": ld.get("due_date") or "",
+                    "invoice_amount": float(ld.get("invoice_amount") or 0.0),
+                    "outstanding_amount": float(ld.get("outstanding_amount") or 0.0),
+                    "is_overdue": is_overdue,
+                    "days_overdue": days_overdue,
+                })
+
+        return {
+            "outstanding_id": outstanding_id,
+            "customer_name": rec["name"],
+            "email": rec.get("email"),
+            "original_amount": float(rec.get("original_amount") or 0.0),
+            "outstanding_amount": float(rec.get("outstanding_amount") or 0.0),
+            "due_amount": float(rec.get("due_amount") or 0.0),
+            "overdue_amount": float(rec.get("overdue_amount") or 0.0),
+            "invoices": lines,
+        }
 
 
 email_tracker_service = EmailTrackerService()
