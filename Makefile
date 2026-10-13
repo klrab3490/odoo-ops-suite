@@ -2,10 +2,12 @@
 # Makefile - Odoo Outstanding Statement (SOA) & Email Delivery API
 # ==============================================================================
 
+PORT ?= 8000
+HOST ?= 0.0.0.0
+
 PYTHON ?= .venv/bin/python3
 PIP ?= .venv/bin/pip
 UVICORN ?= .venv/bin/uvicorn
-UV ?= $(shell which uv 2>/dev/null || echo ".venv/bin/pip")
 
 GIT_USER_NAME := Rahul A B
 GIT_USER_EMAIL := abrahul02@gmail.com
@@ -13,7 +15,7 @@ GIT_USER_EMAIL := abrahul02@gmail.com
 .PHONY: help install venv run dev test check-emails check-failed retry-failed flush-queue clean docker-build docker-up docker-down docker-logs commit git-setup
 
 help: ## Show this help message
-	@echo "Available commands:"
+	@echo "Available commands (override port anytime with PORT=xxxx):"
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2}'
 
 # ------------------------------------------------------------------------------
@@ -39,16 +41,16 @@ install: venv ## Install project dependencies using uv
 	fi
 
 # ------------------------------------------------------------------------------
-# Application Execution
+# Application Execution (Supports custom PORT, e.g. make run PORT=8080)
 # ------------------------------------------------------------------------------
 
-run: ## Start the FastAPI server (production mode)
-	@echo "Starting server on http://localhost:8000..."
-	@$(PYTHON) run.py
+run: ## Start FastAPI server (custom port: make run PORT=9000)
+	@echo "Starting server on http://$(HOST):$(PORT)..."
+	@$(PYTHON) run.py --port $(PORT) --host $(HOST)
 
-dev: ## Start the server with live reloading
-	@echo "Starting development server with live reload..."
-	@$(UVICORN) app.main:app --host 0.0.0.0 --port 8000 --reload
+dev: ## Start development server with live reload (make dev PORT=9000)
+	@echo "Starting development server on http://$(HOST):$(PORT) with live reload..."
+	@$(UVICORN) app.main:app --host $(HOST) --port $(PORT) --reload
 
 test: ## Run unit test suite
 	@echo "Running unit tests..."
@@ -58,34 +60,34 @@ test: ## Run unit test suite
 # Odoo Email Delivery Verification & Actions
 # ------------------------------------------------------------------------------
 
-check-emails: ## Check if all Outstanding Statement emails were sent
-	@curl -s http://localhost:8000/api/v1/emails/audit-outstanding | python3 -m json.tool
+check-emails: ## Check if all Outstanding Statement emails were sent (make check-emails PORT=9000)
+	@curl -s http://localhost:$(PORT)/api/v1/emails/audit-outstanding | python3 -m json.tool
 
 check-health: ## Check API health & Odoo connection status
-	@curl -s http://localhost:8000/api/v1/health | python3 -m json.tool
+	@curl -s http://localhost:$(PORT)/api/v1/health | python3 -m json.tool
 
 check-failed: ## List all failed emails with error reasons
-	@curl -s http://localhost:8000/api/v1/emails/failed | python3 -m json.tool
+	@curl -s http://localhost:$(PORT)/api/v1/emails/failed | python3 -m json.tool
 
 retry-failed: ## Retry sending all failed emails in Odoo
-	@curl -s -X POST http://localhost:8000/api/v1/emails/retry-failed \
+	@curl -s -X POST http://localhost:$(PORT)/api/v1/emails/retry-failed \
 		-H "Content-Type: application/json" \
 		-d '{}' | python3 -m json.tool
 
 flush-queue: ## Flush Odoo outgoing mail queue immediately
-	@curl -s -X POST http://localhost:8000/api/v1/emails/flush-queue | python3 -m json.tool
+	@curl -s -X POST http://localhost:$(PORT)/api/v1/emails/flush-queue | python3 -m json.tool
 
 # ------------------------------------------------------------------------------
-# Docker Commands (UV powered)
+# Docker Commands (UV powered, supports custom PORT e.g. make docker-up PORT=9000)
 # ------------------------------------------------------------------------------
 
 docker-build: ## Build Docker container using uv
 	@echo "Building Docker image with uv..."
 	@docker build -t odoo-soa-api:latest .
 
-docker-up: ## Start Docker container with docker compose
-	@echo "Starting container in background..."
-	@docker compose up -d --build
+docker-up: ## Start Docker container (custom port: make docker-up PORT=9000)
+	@echo "Starting container on port $(PORT)..."
+	@PORT=$(PORT) docker compose up -d --build
 
 docker-down: ## Stop Docker containers
 	@echo "Stopping container..."

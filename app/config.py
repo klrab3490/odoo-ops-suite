@@ -10,6 +10,8 @@ class Settings(BaseSettings):
     DEBUG: bool = True
     API_V1_PREFIX: str = "/api/v1"
     API_KEY: Optional[str] = None  # Optional Bearer Token / X-API-Key for API protection
+    HOST: str = "0.0.0.0"
+    PORT: int = int(os.environ.get("PORT", os.environ.get("API_PORT", 8000)))
 
     # Odoo Connection Settings
     ODOO_URL: str = "https://your-odoo-instance.com"

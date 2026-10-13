@@ -29,12 +29,13 @@ RUN uv pip install --no-cache -r requirements.txt
 COPY app/ ./app/
 COPY run.py ./
 
-# Expose API port
+# Expose default API port
+ENV PORT=8000
 EXPOSE 8000
 
 # Healthcheck to verify FastAPI is responding
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
-    CMD python3 -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health')" || exit 1
+    CMD python3 -c "import urllib.request, os; port = os.environ.get('PORT', '8000'); urllib.request.urlopen(f'http://localhost:{port}/api/v1/health')" || exit 1
 
-# Start server using uvicorn
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+# Start server using uvicorn with dynamic port
+CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]
