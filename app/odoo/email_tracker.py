@@ -208,25 +208,36 @@ class EmailTrackerService:
             </div>
             """
 
-        return f"""<div style="margin: 2px; padding: 2px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 14px; color: #2D3748; line-height: 1.6;">
+        return f"""<div style="margin: 2px; padding: 2px;" data-oe-version="1.2">
     {badge_html}
-    <p>Dear {partner_name},</p>
-    <p>Greetings from <strong>Obaid Gases LLC</strong>.</p>
-    <p>{intro_text}</p>
+    <p style="margin: 2px; padding: 2px; font-size: 14px;">
+        Dear {partner_name},
+        <br/><br/>
+    </p>
+    <p style="margin: 2px; padding: 2px; font-size: 14px;">
+        Greetings from&nbsp;<strong>Obaid Gases LLC</strong>.
+    </p>
+    <br/>
+    <p style="margin: 2px; padding: 2px; font-size: 14px;">
+        {intro_text}
+    </p>
     {note_html}
-    <div style="background-color: #F7FAFC; border: 1px solid #E2E8F0; padding: 12px 16px; border-radius: 6px; margin: 16px 0; display: inline-block;">
-        <strong>Total Outstanding Balance:</strong> <span style="color: #E53E3E; font-size: 16px; font-weight: bold;">AED {outstanding_amount:,.2f}</span>
-    </div>
-    <p>If payment has already been processed, please accept our thanks and kindly share the transfer receipt or advice so we can reconcile your account accordingly.</p>
-    <p>If you require any clarification, please do not hesitate to contact our Finance Department.</p>
-    <p>We appreciate your prompt attention to this matter and thank you for your cooperation.</p>
+    <br/>
+    <p style="margin: 2px; padding: 2px; font-size: 14px;">
+        If there are any discrepancies or if you require further clarification, please do not hesitate to contact our Finance Department.
+    </p>
+    <br/>
+    <p style="margin: 2px; padding: 2px; font-size: 14px;">
+        We appreciate your continued business and prompt cooperation.
+    </p>
+    <br/>
     <div>
         <p style="margin: 16px 0 2px 0; font-size: 14px; line-height: 1.5; color: #495057;">
             Best regards,<br/>
-            Rahul A B,<br/>
+            <strong>Rahul A B,</strong><br/>
             Finance Department,<br/>
-            Obaid Gases LLC<br/>
-            +971523535577<br/>
+            <strong>Obaid Gases LLC</strong><br/>
+            <span style="display:inline-block; width:11px; height:14px; vertical-align:text-bottom"><img src="https://obaidgases.odoo-18.com/web_editor/font_to_img/61589/rgb(73%2C80%2C87)/rgb(255%2C255%2C255)/11x14" width="11" height="14" alt="phone" style="vertical-align:unset; margin:0px"/></span>+971523535577<br/>
             <a href="https://www.obaidgases.com" style="color: #008f8c; text-decoration: none;">https://www.obaidgases.com</a>
         </p>
     </div>
@@ -244,6 +255,8 @@ class EmailTrackerService:
         """
         Send a customized Statement of Account email to a customer with an updated body
         matching their credit delay severity.
+        Uses Odoo 18's mail.template.send_mail which natively attaches Report 627 (PDF)
+        and sends via Odoo's SMTP mail server.
         """
         # 1. Fetch partner.outstanding record
         recs = self.odoo.search_read(
@@ -260,16 +273,10 @@ class EmailTrackerService:
         if not recipient:
             raise ValueError(f"No recipient email found for {rec['name']} (ID {outstanding_id}).")
 
-        # 2. Determine subject, body & template
+        # 2. Determine subject & template
         template_cfg = REMINDER_TEMPLATES.get(reminder_level, REMINDER_TEMPLATES["credit_exceeded"])
         template_id = template_cfg.get("template_id", 25)
         subject = custom_subject or template_cfg["subject"]
-        body_html = self.render_customized_html_body(
-            partner_name=rec["name"],
-            outstanding_amount=rec["outstanding_amount"],
-            reminder_level=reminder_level,
-            custom_note=custom_note,
-        )
 
         # Verify template exists in Odoo, fallback to standard 25 if needed
         try:
@@ -285,15 +292,25 @@ class EmailTrackerService:
         # In Odoo 18:
         # - mail.template.send_mail automatically renders Report 627 (SOA PDF) internally on the server
         # - It attaches the PDF to the email automatically
-        # - It overrides subject, body_html, and email_to with our email_values
+        # - It wraps the email in mail.mail_notification_light (white card with Obaid Gases logo)
+        # - auto_delete: False preserves the email in Odoo's mail records and partner chatter
         # - It returns the integer mail_id (preventing XML-RPC None-marshaling faults)
-        # - It logs the sent email to partner.outstanding's chatter automatically
         email_values: Dict[str, Any] = {
             "subject": subject,
-            "body_html": body_html,
             "email_to": recipient,
             "auto_delete": False,
         }
+
+        # If a custom note is entered, supply updated body_html with the note injected cleanly
+        if custom_note:
+            body_html = self.render_customized_html_body(
+                partner_name=rec["name"],
+                outstanding_amount=rec["outstanding_amount"],
+                reminder_level=reminder_level,
+                custom_note=custom_note,
+            )
+            email_values["body_html"] = body_html
+
         partner_ref_id = rec["partner_id"][0] if rec.get("partner_id") else None
         if partner_ref_id:
             email_values["recipient_ids"] = [(4, partner_ref_id)]
