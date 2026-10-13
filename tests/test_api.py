@@ -118,6 +118,82 @@ class TestOdooAPI(unittest.TestCase):
         self.assertTrue(res_data["all_emails_sent"])
         self.assertEqual(res_data["summary"]["total_outstanding_customers"], 58)
 
+    @patch("app.routers.email_tracker.email_tracker_service.send_customized_statement_email")
+    def test_send_customized_statement_endpoint(self, mock_send):
+        mock_send.return_value = {
+            "status": "sent",
+            "outstanding_id": 5,
+            "customer_name": "Ajman Hotel Group F.Z.E",
+            "recipient_email": "ap@hotelajman.com",
+            "mail_id": 4210,
+            "subject": "Payment Reminder – Invoices Exceeding Credit Period – Obaid Gases LLC",
+            "reminder_level": "credit_exceeded",
+            "outstanding_balance": 2493.75,
+            "message": "Successfully sent customized credit_exceeded statement to Ajman Hotel Group F.Z.E (ap@hotelajman.com).",
+        }
+
+        payload = {
+            "outstanding_id": 5,
+            "reminder_level": "credit_exceeded",
+            "custom_note": "Please clear this week.",
+            "recipient_email_override": "ap@hotelajman.com",
+            "force_send": True,
+        }
+        response = self.client.post("/api/v1/emails/send-customized-statement", json=payload)
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data["status"], "sent")
+        self.assertEqual(data["mail_id"], 4210)
+        mock_send.assert_called_once_with(
+            outstanding_id=5,
+            reminder_level="credit_exceeded",
+            custom_subject=None,
+            custom_note="Please clear this week.",
+            recipient_email_override="ap@hotelajman.com",
+            force_send=True,
+        )
+
+    def test_email_tracker_service_send_customized_statement(self):
+        from app.odoo.email_tracker import EmailTrackerService
+        mock_odoo = MagicMock()
+        mock_odoo.search_read.side_effect = [
+            # 1. partner.outstanding record
+            [{
+                "id": 5,
+                "name": "Ajman Hotel Group F.Z.E",
+                "partner_id": [101, "Ajman Hotel Group"],
+                "email": "ap@hotelajman.com",
+                "outstanding_amount": 2493.75,
+                "overdue_amount": 2493.75,
+            }],
+            # 2. template check
+            [{"id": 28}],
+        ]
+        mock_odoo.execute_kw.return_value = 54321
+
+        service = EmailTrackerService(client=mock_odoo)
+        result = service.send_customized_statement_email(
+            outstanding_id=5,
+            reminder_level="credit_exceeded",
+            custom_note="Please arrange settlement immediately.",
+        )
+
+        self.assertEqual(result["status"], "sent")
+        self.assertEqual(result["mail_id"], 54321)
+        self.assertEqual(result["customer_name"], "Ajman Hotel Group F.Z.E")
+        self.assertEqual(result["recipient_email"], "ap@hotelajman.com")
+
+        # Verify it called mail.template.send_mail with template 28
+        mock_odoo.execute_kw.assert_called_once()
+        args, kwargs = mock_odoo.execute_kw.call_args
+        self.assertEqual(args[0], "mail.template")
+        self.assertEqual(args[1], "send_mail")
+        self.assertEqual(args[2], [28, 5])
+        self.assertTrue(args[3]["force_send"])
+        self.assertIn("Please arrange settlement immediately.", args[3]["email_values"]["body_html"])
+        self.assertIn("Rahul A B", args[3]["email_values"]["body_html"])
+        self.assertIn("https://www.obaidgases.com", args[3]["email_values"]["body_html"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -159,6 +159,12 @@ class OdooClient:
                     args,
                     kwargs
                 )
+            # In Odoo 18, remote methods returning None/void cause Odoo's internal RPC
+            # serializer (allow_none=False) to throw 'cannot marshal None'.
+            # The method itself has already completed execution on the Odoo server.
+            if "cannot marshal None" in fault.faultString:
+                logger.info(f"Odoo method {model}.{method} completed successfully (Odoo 18 None marshal fault handled).")
+                return True
             logger.error(f"Error executing {model}.{method}: {fault.faultString}")
             raise OdooClientError(f"Odoo RPC error on {model}.{method}: {fault.faultString}")
         except Exception as e:

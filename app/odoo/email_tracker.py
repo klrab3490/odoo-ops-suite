@@ -260,8 +260,9 @@ class EmailTrackerService:
         if not recipient:
             raise ValueError(f"No recipient email found for {rec['name']} (ID {outstanding_id}).")
 
-        # 2. Determine subject & body
+        # 2. Determine subject, body & template
         template_cfg = REMINDER_TEMPLATES.get(reminder_level, REMINDER_TEMPLATES["credit_exceeded"])
+        template_id = template_cfg.get("template_id", 25)
         subject = custom_subject or template_cfg["subject"]
         body_html = self.render_customized_html_body(
             partner_name=rec["name"],
@@ -270,63 +271,46 @@ class EmailTrackerService:
             custom_note=custom_note,
         )
 
-        # 3. Generate Statement PDF Report (Report ID: 627)
-        pdf_bytes = None
+        # Verify template exists in Odoo, fallback to standard 25 if needed
         try:
-            pdf_bytes = self.odoo.render_report("partner_outstanding_statement.report_partner_outstanding", [outstanding_id])
-        except Exception:
-            try:
-                pdf_bytes = self.odoo.render_report("627", [outstanding_id])
-            except Exception as e:
-                logger.warning(f"Could not render report 627: {e}")
+            tpl_check = self.odoo.search_read("mail.template", [("id", "=", template_id)], ["id"])
+            if not tpl_check:
+                logger.warning(f"Template ID {template_id} not found in Odoo, falling back to template 25.")
+                template_id = 25
+        except Exception as e:
+            logger.warning(f"Error checking template {template_id}: {e}")
+            template_id = 25
 
-        # 4. Attach PDF to Odoo if rendered
-        attachment_ids = []
-        if pdf_bytes:
-            filename = f"Outstanding - {rec['name']}.pdf"
-            att_id = self.odoo.create_attachment(
-                name=filename,
-                file_bytes=pdf_bytes,
-                res_model="partner.outstanding",
-                res_id=outstanding_id,
-            )
-            attachment_ids.append(att_id)
-
-        # 5. Create and dispatch mail.mail
-        partner_ref_id = rec["partner_id"][0] if rec.get("partner_id") else None
-        mail_vals: Dict[str, Any] = {
+        # 3. Dispatch using Odoo 18 native mail.template.send_mail
+        # In Odoo 18:
+        # - mail.template.send_mail automatically renders Report 627 (SOA PDF) internally on the server
+        # - It attaches the PDF to the email automatically
+        # - It overrides subject, body_html, and email_to with our email_values
+        # - It returns the integer mail_id (preventing XML-RPC None-marshaling faults)
+        # - It logs the sent email to partner.outstanding's chatter automatically
+        email_values: Dict[str, Any] = {
             "subject": subject,
             "body_html": body_html,
             "email_to": recipient,
-            "model": "partner.outstanding",
-            "res_id": outstanding_id,
-            "auto_delete": False,
         }
-        if attachment_ids:
-            mail_vals["attachment_ids"] = [(6, 0, attachment_ids)]
+        partner_ref_id = rec["partner_id"][0] if rec.get("partner_id") else None
         if partner_ref_id:
-            mail_vals["recipient_ids"] = [(4, partner_ref_id)]
+            email_values["recipient_ids"] = [(4, partner_ref_id)]
 
-        mail_id = self.odoo.execute_kw("mail.mail", "create", [mail_vals])
-        if force_send:
-            self.odoo.execute_kw("mail.mail", "send", [[mail_id]])
+        logger.info(
+            f"Sending SOA email for '{rec['name']}' (Outstanding ID: {outstanding_id}) "
+            f"to {recipient} using template ID {template_id}..."
+        )
 
-        # 6. Post a message to Chatter so it is permanently visible in Odoo's Chatter!
-        try:
-            self.odoo.execute_kw(
-                "partner.outstanding",
-                "message_post",
-                [[outstanding_id]],
-                {
-                    "body": body_html,
-                    "subject": subject,
-                    "message_type": "email",
-                    "subtype_xmlid": "mail.mt_comment",
-                    "attachment_ids": attachment_ids,
-                }
-            )
-        except Exception as e:
-            logger.warning(f"Could not post message to chatter: {e}")
+        mail_id = self.odoo.execute_kw(
+            "mail.template",
+            "send_mail",
+            [template_id, outstanding_id],
+            {
+                "force_send": force_send,
+                "email_values": email_values,
+            }
+        )
 
         return {
             "status": "sent",
