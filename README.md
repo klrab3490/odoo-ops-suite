@@ -40,23 +40,41 @@ COMPANY_CURRENCY_SYMBOL="AED "
 Using the Makefile or direct command:
 
 ```bash
-# Start server with Makefile
+# Start server locally
 make run
 
-# Or in development mode with auto-reload
+# Or in development mode with live auto-reload
 make dev
 
-# Or directly with uvicorn:
-./run.py
+# Or with Docker (uses uv package manager):
+make docker-up
 ```
 
-Useful Makefile shortcuts:
-- `make check-emails`: Verify if all statement emails were sent today.
-- `make check-failed`: List any failed emails with Odoo error reasons.
-- `make retry-failed`: Re-dispatch any failed emails.
-- `make flush-queue`: Force Odoo to flush the outgoing mail queue.
-- `make test`: Run unit test suite.
-- `make help`: View all available Makefile commands.
+### 3. Docker Deployment (UV Powered)
+
+The project includes a lightweight Dockerfile using **Astral `uv`** for package installation:
+
+```bash
+# Build Docker image
+make docker-build
+
+# Start with Docker Compose
+make docker-up
+
+# View logs
+make docker-logs
+
+# Stop containers
+make docker-down
+```
+
+### 4. Git Commit Helper
+
+You can commit your code at any time with the pre-configured author (`abrahul02@gmail.com`):
+
+```bash
+make commit MSG="feat: updated email templates"
+```
 
 The server will be available at:
 - **API Base:** `http://localhost:8000`
