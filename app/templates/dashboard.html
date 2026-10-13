@@ -1,0 +1,601 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Obaid Gases LLC - SOA Statement Dispatcher & Delivery Dashboard</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+    body { font-family: 'Inter', sans-serif; }
+    .badge-delivered { background-color: #DEF7EC; color: #03543F; border: 1px solid #BCF0DA; }
+    .badge-unsent { background-color: #FEF08A; color: #854D0E; border: 1px solid #FDE047; }
+    .badge-no-email { background-color: #FEE2E2; color: #991B1B; border: 1px solid #FECACA; }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen">
+
+  <!-- Top Navigation -->
+  <header class="bg-slate-900 text-white shadow-md border-b border-slate-800 sticky top-0 z-30">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 flex items-center justify-between">
+      <div class="flex items-center space-x-3">
+        <div class="w-9 h-9 rounded-lg bg-teal-600 flex items-center justify-center font-bold text-white text-lg shadow-sm">
+          OG
+        </div>
+        <div>
+          <h1 class="text-base font-bold leading-tight">Obaid Gases LLC</h1>
+          <p class="text-xs text-slate-400">SOA Statement Dispatcher &bull; Odoo 18.0 Connected</p>
+        </div>
+      </div>
+      <div class="flex items-center space-x-3 text-xs">
+        <a href="/docs" target="_blank" class="px-3 py-1.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 font-medium transition flex items-center space-x-1.5 border border-slate-700">
+          <i data-lucide="book-open" class="w-3.5 h-3.5"></i>
+          <span>Swagger Docs</span>
+        </a>
+        <button onclick="refreshData()" class="px-3 py-1.5 rounded-md bg-teal-600 hover:bg-teal-500 text-white font-medium transition flex items-center space-x-1.5 shadow-sm">
+          <i data-lucide="refresh-cw" class="w-3.5 h-3.5" id="refresh-icon"></i>
+          <span>Refresh Odoo Data</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Content Container -->
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+
+    <!-- KPI Stats Bar -->
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex items-center justify-between">
+        <div>
+          <p class="text-xs font-medium text-slate-500 uppercase tracking-wider">Total Customers</p>
+          <p class="text-2xl font-bold text-slate-900 mt-1" id="stat-total">--</p>
+          <p class="text-xs text-slate-500 mt-0.5">With outstanding balance</p>
+        </div>
+        <div class="w-11 h-11 bg-slate-100 rounded-lg flex items-center justify-center text-slate-600">
+          <i data-lucide="users" class="w-5 h-5"></i>
+        </div>
+      </div>
+
+      <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex items-center justify-between">
+        <div>
+          <p class="text-xs font-medium text-slate-500 uppercase tracking-wider">Total Outstanding</p>
+          <p class="text-2xl font-bold text-teal-700 mt-1" id="stat-amount">AED --</p>
+          <p class="text-xs text-slate-500 mt-0.5">Across all accounts</p>
+        </div>
+        <div class="w-11 h-11 bg-teal-50 rounded-lg flex items-center justify-center text-teal-600">
+          <i data-lucide="banknote" class="w-5 h-5"></i>
+        </div>
+      </div>
+
+      <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex items-center justify-between">
+        <div>
+          <p class="text-xs font-medium text-slate-500 uppercase tracking-wider">Delivered SOA</p>
+          <p class="text-2xl font-bold text-emerald-700 mt-1" id="stat-delivered">--</p>
+          <p class="text-xs text-emerald-600 font-medium mt-0.5" id="stat-delivery-rate">--% delivered</p>
+        </div>
+        <div class="w-11 h-11 bg-emerald-50 rounded-lg flex items-center justify-center text-emerald-600">
+          <i data-lucide="check-circle-2" class="w-5 h-5"></i>
+        </div>
+      </div>
+
+      <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex items-center justify-between">
+        <div>
+          <p class="text-xs font-medium text-slate-500 uppercase tracking-wider">Pending / Unsent</p>
+          <p class="text-2xl font-bold text-amber-700 mt-1" id="stat-unsent">--</p>
+          <p class="text-xs text-amber-600 font-medium mt-0.5" id="stat-no-email">-- missing email</p>
+        </div>
+        <div class="w-11 h-11 bg-amber-50 rounded-lg flex items-center justify-center text-amber-600">
+          <i data-lucide="alert-triangle" class="w-5 h-5"></i>
+        </div>
+      </div>
+    </div>
+
+    <!-- Template Selection & Action Panel -->
+    <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-4">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+        <div class="flex items-center space-x-2">
+          <i data-lucide="mail-check" class="w-5 h-5 text-teal-600"></i>
+          <h2 class="text-sm font-bold text-slate-900 uppercase tracking-wide">1. Select Email Template</h2>
+        </div>
+        <span class="text-xs text-slate-500">Pick the tone matching customer credit status</span>
+      </div>
+
+      <!-- 3 Tiered Templates -->
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+        <!-- Template 1: Standard -->
+        <label class="relative flex flex-col p-3.5 border-2 rounded-xl cursor-pointer transition hover:bg-slate-50 border-slate-200 has-[:checked]:border-teal-600 has-[:checked]:bg-teal-50/30">
+          <div class="flex items-center justify-between mb-1.5">
+            <span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-blue-100 text-blue-800">
+              Template ID 25
+            </span>
+            <input type="radio" name="template" value="standard" class="text-teal-600 focus:ring-teal-500 h-4 w-4" checked onchange="updateSelectedTemplateInfo()">
+          </div>
+          <span class="font-bold text-slate-900 text-sm">Standard Statement</span>
+          <p class="text-xs text-slate-600 mt-1 leading-relaxed">
+            Polite monthly statement review request with attached SOA PDF.
+          </p>
+          <div class="mt-2 text-[11px] text-slate-500 font-medium">Subject: Outstanding Statement of Account</div>
+        </label>
+
+        <!-- Template 2: Overdue (Credit Period Exceeded) -->
+        <label class="relative flex flex-col p-3.5 border-2 rounded-xl cursor-pointer transition hover:bg-slate-50 border-slate-200 has-[:checked]:border-amber-600 has-[:checked]:bg-amber-50/30">
+          <div class="flex items-center justify-between mb-1.5">
+            <span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-100 text-amber-800">
+              Template ID 28
+            </span>
+            <input type="radio" name="template" value="credit_exceeded" class="text-amber-600 focus:ring-amber-500 h-4 w-4" onchange="updateSelectedTemplateInfo()">
+          </div>
+          <span class="font-bold text-slate-900 text-sm">Credit Period Exceeded</span>
+          <p class="text-xs text-slate-600 mt-1 leading-relaxed">
+            Firm reminder that invoices have passed agreed credit terms.
+          </p>
+          <div class="mt-2 text-[11px] text-slate-500 font-medium">Subject: Invoices Exceeding Credit Period</div>
+        </label>
+
+        <!-- Template 3: Urgent Notice (Supply Suspension Warning) -->
+        <label class="relative flex flex-col p-3.5 border-2 rounded-xl cursor-pointer transition hover:bg-slate-50 border-slate-200 has-[:checked]:border-rose-600 has-[:checked]:bg-rose-50/30">
+          <div class="flex items-center justify-between mb-1.5">
+            <span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-rose-100 text-rose-800">
+              Template ID 29
+            </span>
+            <input type="radio" name="template" value="urgent_supply_hold" class="text-rose-600 focus:ring-rose-500 h-4 w-4" onchange="updateSelectedTemplateInfo()">
+          </div>
+          <span class="font-bold text-slate-900 text-sm">Urgent: Supply Hold Warning</span>
+          <p class="text-xs text-slate-600 mt-1 leading-relaxed">
+            Critical notice warning of delivery hold & account suspension.
+          </p>
+          <div class="mt-2 text-[11px] text-slate-500 font-medium">Subject: Urgent Payment Notice – Overdue Account</div>
+        </label>
+      </div>
+
+      <!-- Optional Special Note Input -->
+      <div class="pt-2">
+        <label class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">
+          Optional Custom Note from Accounts (Injected into email body):
+        </label>
+        <input type="text" id="custom-note" placeholder="e.g., Please arrange payment before Thursday to avoid holds on upcoming gas deliveries." class="w-full text-xs px-3 py-2 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-teal-500 focus:border-teal-500 bg-slate-50">
+      </div>
+    </div>
+
+    <!-- Customer Selection Table Panel -->
+    <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden space-y-4 p-5">
+      
+      <!-- Table Header & Controls -->
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div class="flex items-center space-x-2">
+          <i data-lucide="list-checks" class="w-5 h-5 text-teal-600"></i>
+          <h2 class="text-sm font-bold text-slate-900 uppercase tracking-wide">2. Select Accounts to Send SOA</h2>
+          <span class="ml-2 text-xs text-slate-500 font-medium" id="selected-count-badge">(0 selected)</span>
+        </div>
+
+        <div class="flex items-center space-x-2">
+          <!-- Search box -->
+          <div class="relative">
+            <input type="text" id="search-input" onkeyup="filterCustomers()" placeholder="Search customer or email..." class="text-xs pl-8 pr-3 py-1.5 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-teal-500 w-48 sm:w-64">
+            <i data-lucide="search" class="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-slate-400"></i>
+          </div>
+
+          <!-- Status filter dropdown -->
+          <select id="status-filter" onchange="filterCustomers()" class="text-xs px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-teal-500 font-medium">
+            <option value="all">All Statuses (58)</option>
+            <option value="unsent">Unsent Only</option>
+            <option value="delivered">Delivered Only</option>
+            <option value="no-email">Missing Email Only</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Quick Action Buttons -->
+      <div class="flex flex-wrap items-center justify-between bg-slate-50 p-3 rounded-lg border border-slate-200 gap-2">
+        <div class="flex items-center space-x-2 text-xs">
+          <button onclick="selectAll()" class="px-2.5 py-1 rounded bg-white hover:bg-slate-100 border border-slate-300 font-medium text-slate-700 transition">Select All Filtered</button>
+          <button onclick="selectUnsentOnly()" class="px-2.5 py-1 rounded bg-amber-50 hover:bg-amber-100 border border-amber-300 font-medium text-amber-800 transition">Select Unsent Only</button>
+          <button onclick="clearSelection()" class="px-2.5 py-1 rounded bg-white hover:bg-slate-100 border border-slate-300 font-medium text-slate-600 transition">Clear Selection</button>
+        </div>
+
+        <!-- Big Send Button -->
+        <button id="send-button" onclick="confirmAndSend()" disabled class="px-5 py-2 rounded-lg bg-teal-600 hover:bg-teal-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-xs uppercase tracking-wider shadow-sm transition flex items-center space-x-2">
+          <i data-lucide="send" class="w-4 h-4"></i>
+          <span id="send-button-text">Send SOA to Selected (0)</span>
+        </button>
+      </div>
+
+      <!-- Customer List Table -->
+      <div class="overflow-x-auto border border-slate-200 rounded-lg">
+        <table class="min-w-full divide-y divide-slate-200 text-xs">
+          <thead class="bg-slate-100 font-semibold text-slate-700">
+            <tr>
+              <th scope="col" class="py-3 px-3 text-center w-10">
+                <input type="checkbox" id="master-checkbox" onchange="toggleMasterCheckbox()" class="rounded border-slate-300 text-teal-600 focus:ring-teal-500 h-4 w-4">
+              </th>
+              <th scope="col" class="py-3 px-3 text-left">Customer Name</th>
+              <th scope="col" class="py-3 px-3 text-right">Outstanding (AED)</th>
+              <th scope="col" class="py-3 px-3 text-left">Email Address</th>
+              <th scope="col" class="py-3 px-3 text-center">Status</th>
+              <th scope="col" class="py-3 px-3 text-left">Last Sent Date</th>
+              <th scope="col" class="py-3 px-3 text-center">Actions</th>
+            </tr>
+          </thead>
+          <tbody id="customers-table-body" class="divide-y divide-slate-100 bg-white">
+            <tr>
+              <td colspan="7" class="py-8 text-center text-slate-400">
+                <div class="flex items-center justify-center space-x-2">
+                  <i data-lucide="loader-2" class="w-5 h-5 animate-spin text-teal-600"></i>
+                  <span>Loading customer balances from Odoo...</span>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+    </div>
+  </main>
+
+  <!-- Email Preview Modal -->
+  <div id="preview-modal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[90vh] flex flex-col overflow-hidden border border-slate-200">
+      <div class="px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
+        <div class="flex items-center space-x-2">
+          <i data-lucide="eye" class="w-5 h-5 text-teal-400"></i>
+          <h3 class="font-bold text-sm">Email Preview</h3>
+        </div>
+        <button onclick="closePreviewModal()" class="text-slate-400 hover:text-white transition">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <div class="p-6 overflow-y-auto space-y-4 text-xs">
+        <div class="bg-slate-50 p-3 rounded-lg border border-slate-200 space-y-1">
+          <div><span class="font-bold text-slate-600">To:</span> <span id="preview-to" class="text-slate-900"></span></div>
+          <div><span class="font-bold text-slate-600">Subject:</span> <span id="preview-subject" class="font-semibold text-slate-900"></span></div>
+          <div><span class="font-bold text-slate-600">Attachment:</span> <span id="preview-attachment" class="text-teal-700 font-mono"></span></div>
+        </div>
+
+        <div class="border border-slate-200 rounded-lg p-5 bg-white shadow-inner" id="preview-body">
+          <!-- Rendered body -->
+        </div>
+      </div>
+
+      <div class="px-6 py-3 bg-slate-50 border-t border-slate-200 flex justify-end space-x-2 text-xs">
+        <button onclick="closePreviewModal()" class="px-4 py-2 rounded-lg bg-white border border-slate-300 text-slate-700 font-semibold hover:bg-slate-100 transition">Close Preview</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="fixed bottom-6 right-6 z-50 transform translate-y-20 opacity-0 transition-all duration-300 max-w-md bg-slate-900 text-white px-4 py-3 rounded-xl shadow-lg flex items-center space-x-3 text-xs">
+    <i data-lucide="info" class="w-5 h-5 text-teal-400 flex-shrink-0" id="toast-icon"></i>
+    <div id="toast-message" class="flex-1 font-medium"></div>
+  </div>
+
+  <script>
+    let customersData = [];
+    let selectedIds = new Set();
+
+    document.addEventListener('DOMContentLoaded', () => {
+      lucide.createIcons();
+      loadData();
+    });
+
+    async function loadData() {
+      const refreshIcon = document.getElementById('refresh-icon');
+      if (refreshIcon) refreshIcon.classList.add('animate-spin');
+
+      try {
+        const res = await fetch('/api/v1/emails/audit-outstanding');
+        const data = await res.json();
+        
+        // Combine delivered and not_sent
+        customersData = [
+          ...data.delivered_customers.map(c => ({ ...c, is_delivered: true })),
+          ...data.not_sent_customers.map(c => ({ ...c, is_delivered: false })),
+        ];
+
+        // Sort by balance desc
+        customersData.sort((a, b) => b.outstanding_balance - a.outstanding_balance);
+
+        updateStats(data);
+        renderTable();
+      } catch (err) {
+        showToast('Failed to load Odoo data: ' + err.message, 'error');
+      } finally {
+        if (refreshIcon) refreshIcon.classList.remove('animate-spin');
+      }
+    }
+
+    function refreshData() {
+      showToast('Refreshing live data from Odoo...', 'info');
+      loadData();
+    }
+
+    function updateStats(data) {
+      document.getElementById('stat-total').innerText = data.summary.total_outstanding_customers;
+      
+      const totalAmt = customersData.reduce((acc, c) => acc + c.outstanding_balance, 0);
+      document.getElementById('stat-amount').innerText = 'AED ' + totalAmt.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      
+      document.getElementById('stat-delivered').innerText = data.summary.successfully_delivered_count;
+      document.getElementById('stat-delivery-rate').innerText = data.summary.delivery_rate_percentage + '% delivered';
+
+      document.getElementById('stat-unsent').innerText = data.summary.not_sent_count;
+      const noEmailCount = customersData.filter(c => !c.email).length;
+      document.getElementById('stat-no-email').innerText = noEmailCount + ' missing email';
+    }
+
+    function renderTable() {
+      const tbody = document.getElementById('customers-table-body');
+      tbody.innerHTML = '';
+
+      const search = document.getElementById('search-input').value.toLowerCase();
+      const statusFilter = document.getElementById('status-filter').value;
+
+      const filtered = customersData.filter(c => {
+        const matchesSearch = c.customer_name.toLowerCase().includes(search) || (c.email && c.email.toLowerCase().includes(search));
+        
+        let matchesStatus = true;
+        if (statusFilter === 'unsent') matchesStatus = !c.is_delivered && c.email;
+        else if (statusFilter === 'delivered') matchesStatus = c.is_delivered;
+        else if (statusFilter === 'no-email') matchesStatus = !c.email;
+
+        return matchesSearch && matchesStatus;
+      });
+
+      if (filtered.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="7" class="py-8 text-center text-slate-400">No matching customers found.</td></tr>`;
+        return;
+      }
+
+      filtered.forEach(c => {
+        const tr = document.createElement('tr');
+        tr.className = "hover:bg-slate-50 transition border-b border-slate-100";
+
+        const isChecked = selectedIds.has(c.outstanding_id);
+        const hasEmail = Boolean(c.email);
+
+        let statusBadge = '';
+        if (c.is_delivered) {
+          statusBadge = `<span class="badge-delivered px-2 py-0.5 rounded-full font-semibold text-[10px]">Delivered</span>`;
+        } else if (!hasEmail) {
+          statusBadge = `<span class="badge-no-email px-2 py-0.5 rounded-full font-semibold text-[10px]">No Email</span>`;
+        } else {
+          statusBadge = `<span class="badge-unsent px-2 py-0.5 rounded-full font-semibold text-[10px]">Not Sent</span>`;
+        }
+
+        tr.innerHTML = `
+          <td class="py-2.5 px-3 text-center">
+            <input type="checkbox" value="${c.outstanding_id}" ${isChecked ? 'checked' : ''} ${!hasEmail ? 'disabled title="Cannot send: No email configured"' : ''} onchange="toggleCustomer(${c.outstanding_id})" class="rounded border-slate-300 text-teal-600 focus:ring-teal-500 h-4 w-4 disabled:opacity-30">
+          </td>
+          <td class="py-2.5 px-3 font-semibold text-slate-900">
+            ${c.customer_name}
+            <div class="text-[10px] text-slate-400 font-normal">ID: #${c.outstanding_id}</div>
+          </td>
+          <td class="py-2.5 px-3 text-right font-mono font-bold text-slate-900">
+            AED ${c.outstanding_balance.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+          </td>
+          <td class="py-2.5 px-3 font-mono text-slate-600 truncate max-w-xs" title="${c.email || 'None'}">
+            ${c.email || '<span class="text-rose-500 italic">Missing in Odoo</span>'}
+          </td>
+          <td class="py-2.5 px-3 text-center">${statusBadge}</td>
+          <td class="py-2.5 px-3 text-slate-500">${c.last_email_date || '<span class="text-slate-300">-</span>'}</td>
+          <td class="py-2.5 px-3 text-center">
+            <button onclick="previewEmail(${c.outstanding_id})" class="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium text-[11px] transition">
+              Preview
+            </button>
+          </td>
+        `;
+        tbody.appendChild(tr);
+      });
+
+      updateSendButton();
+      lucide.createIcons();
+    }
+
+    function toggleCustomer(id) {
+      if (selectedIds.has(id)) selectedIds.delete(id);
+      else selectedIds.add(id);
+      updateSendButton();
+    }
+
+    function toggleMasterCheckbox() {
+      const master = document.getElementById('master-checkbox');
+      if (master.checked) selectAll();
+      else clearSelection();
+    }
+
+    function selectAll() {
+      const search = document.getElementById('search-input').value.toLowerCase();
+      const statusFilter = document.getElementById('status-filter').value;
+
+      customersData.forEach(c => {
+        if (!c.email) return; // Cannot send without email
+        const matchesSearch = c.customer_name.toLowerCase().includes(search) || (c.email && c.email.toLowerCase().includes(search));
+        let matchesStatus = true;
+        if (statusFilter === 'unsent') matchesStatus = !c.is_delivered;
+        else if (statusFilter === 'delivered') matchesStatus = c.is_delivered;
+
+        if (matchesSearch && matchesStatus) selectedIds.add(c.outstanding_id);
+      });
+      renderTable();
+    }
+
+    function selectUnsentOnly() {
+      selectedIds.clear();
+      customersData.forEach(c => {
+        if (!c.is_delivered && c.email) selectedIds.add(c.outstanding_id);
+      });
+      renderTable();
+    }
+
+    function clearSelection() {
+      selectedIds.clear();
+      document.getElementById('master-checkbox').checked = false;
+      renderTable();
+    }
+
+    function filterCustomers() {
+      renderTable();
+    }
+
+    function updateSendButton() {
+      const count = selectedIds.size;
+      const btn = document.getElementById('send-button');
+      const text = document.getElementById('send-button-text');
+      const badge = document.getElementById('selected-count-badge');
+
+      text.innerText = `Send SOA to Selected (${count})`;
+      badge.innerText = `(${count} selected)`;
+      btn.disabled = count === 0;
+    }
+
+    function getSelectedTemplate() {
+      const radios = document.getElementsByName('template');
+      for (const r of radios) {
+        if (r.checked) return r.value;
+      }
+      return 'standard';
+    }
+
+    async function confirmAndSend() {
+      const count = selectedIds.size;
+      if (count === 0) return;
+
+      const template = getSelectedTemplate();
+      const templateNames = {
+        standard: 'Standard Statement (Template 25)',
+        credit_exceeded: 'Credit Period Exceeded (Template 28)',
+        urgent_supply_hold: 'Urgent Supply Hold Warning (Template 29)',
+      };
+
+      const customNote = document.getElementById('custom-note').value.trim();
+
+      const msg = `Are you sure you want to send the "${templateNames[template]}" to ${count} selected account(s)?\n\nEmails will be dispatched with the official Statement PDF and logged in Odoo.`;
+      if (!confirm(msg)) return;
+
+      const btn = document.getElementById('send-button');
+      btn.disabled = true;
+      btn.innerHTML = `<i data-lucide="loader-2" class="w-4 h-4 animate-spin"></i><span>Sending ${count} Statements...</span>`;
+      lucide.createIcons();
+
+      let successCount = 0;
+      let failCount = 0;
+
+      for (const id of Array.from(selectedIds)) {
+        try {
+          const res = await fetch('/api/v1/emails/send-customized-statement', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              outstanding_id: id,
+              reminder_level: template,
+              custom_note: customNote || null,
+              force_send: true,
+            }),
+          });
+          if (res.ok) successCount++;
+          else failCount++;
+        } catch (e) {
+          failCount++;
+        }
+      }
+
+      showToast(`Dispatched: ${successCount} sent successfully, ${failCount} failed.`, successCount > 0 ? 'success' : 'error');
+      clearSelection();
+      loadData();
+    }
+
+    function previewEmail(id) {
+      const cust = customersData.find(c => c.outstanding_id === id);
+      if (!cust) return;
+
+      const template = getSelectedTemplate();
+      const customNote = document.getElementById('custom-note').value.trim();
+
+      const subjects = {
+        standard: 'Outstanding Statement of Account from Obaid Gases LLC',
+        credit_exceeded: 'Payment Reminder – Invoices Exceeding Credit Period – Obaid Gases LLC',
+        urgent_supply_hold: 'Urgent Payment Reminder – Overdue Account – Obaid Gases LLC',
+      };
+
+      const intros = {
+        standard: 'Please find attached the <strong>Outstanding Statement of Account (SOA)</strong> as on date, for your kind reference. We kindly request you to review the statement and arrange for the settlement of any pending dues at your earliest convenience.',
+        credit_exceeded: 'Our records indicate that your account has outstanding invoices that have <strong>exceeded the agreed credit period</strong>. We kindly request you to review the attached Statement of Account (SOA) and arrange for payment at your earliest convenience to maintain your credit facility in good standing.',
+        urgent_supply_hold: 'This is an <strong>urgent reminder</strong> regarding overdue invoices on your account that are significantly past the agreed credit terms. We kindly request you to arrange payment <strong>immediately</strong> to prevent any interruption to your account and to ensure the continuous supply of products and services.',
+      };
+
+      document.getElementById('preview-to').innerText = cust.email || 'None';
+      document.getElementById('preview-subject').innerText = subjects[template];
+      document.getElementById('preview-attachment').innerText = `Outstanding - ${cust.customer_name}.pdf`;
+
+      let noteHtml = '';
+      if (customNote) {
+        noteHtml = `<div style="background-color: #ebf8ff; border-left: 4px solid #3182ce; padding: 10px; margin: 12px 0; color: #2b6cb0;"><strong>Note from Accounts:</strong><br/>${customNote}</div>`;
+      }
+
+      let badgeHtml = '';
+      if (template === 'urgent_supply_hold') {
+        badgeHtml = `<div style="background-color: #fff5f5; border-left: 4px solid #e53e3e; padding: 8px 12px; margin-bottom: 12px; font-weight: bold; color: #c53030;">URGENT NOTICE: Overdue Balance Significantly Exceeding Agreed Credit Period</div>`;
+      } else if (template === 'credit_exceeded') {
+        badgeHtml = `<div style="background-color: #fffaf0; border-left: 4px solid #dd6b20; padding: 8px 12px; margin-bottom: 12px; font-weight: bold; color: #c05621;">NOTICE: Payment Past Due Credit Terms</div>`;
+      }
+
+      document.getElementById('preview-body').innerHTML = `
+        ${badgeHtml}
+        <p>Dear ${cust.customer_name},</p><br/>
+        <p>Greetings from <strong>Obaid Gases LLC</strong>.</p><br/>
+        <p>${intros[template]}</p>
+        ${noteHtml}
+        <br/>
+        <div style="background-color: #f7fafc; border: 1px solid #e2e8f0; padding: 10px 14px; border-radius: 6px; display: inline-block;">
+          <strong>Total Outstanding:</strong> <span style="color: #e53e3e; font-weight: bold;">AED ${cust.outstanding_balance.toLocaleString('en-US', { minimumFractionDigits: 2 })}</span>
+        </div>
+        <br/><br/>
+        <p>If payment has already been released, please kindly share the payment advice so we can update our records.</p>
+        <p>We appreciate your prompt attention and thank you for your cooperation.</p>
+        <br/>
+        <div>
+          <p style="margin: 16px 0 2px 0; line-height: 1.5; color: #495057;">
+            Best regards,<br/>
+            <strong>Rahul A B,</strong><br/>
+            Finance Department,<br/>
+            <strong>Obaid Gases LLC</strong><br/>
+            +971523535577<br/>
+            <a href="https://www.obaidgases.com" style="color: #008f8c; text-decoration: none;">https://www.obaidgases.com</a>
+          </p>
+        </div>
+      `;
+
+      document.getElementById('preview-modal').classList.remove('hidden');
+    }
+
+    function closePreviewModal() {
+      document.getElementById('preview-modal').classList.add('hidden');
+    }
+
+    function showToast(message, type = 'info') {
+      const toast = document.getElementById('toast');
+      const msg = document.getElementById('toast-message');
+      const icon = document.getElementById('toast-icon');
+
+      msg.innerText = message;
+      if (type === 'error') {
+        toast.className = toast.className.replace(/bg-\w+-900/, 'bg-rose-900');
+        icon.setAttribute('data-lucide', 'alert-circle');
+      } else if (type === 'success') {
+        toast.className = toast.className.replace(/bg-\w+-900/, 'bg-emerald-900');
+        icon.setAttribute('data-lucide', 'check-circle');
+      } else {
+        toast.className = toast.className.replace(/bg-\w+-900/, 'bg-slate-900');
+        icon.setAttribute('data-lucide', 'info');
+      }
+      lucide.createIcons();
+
+      toast.classList.remove('translate-y-20', 'opacity-0');
+      setTimeout(() => {
+        toast.classList.add('translate-y-20', 'opacity-0');
+      }, 4000);
+    }
+  </script>
+</body>
+</html>

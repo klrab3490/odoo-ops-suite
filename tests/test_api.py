@@ -14,9 +14,15 @@ class TestOdooAPI(unittest.TestCase):
     def test_root_endpoint(self):
         response = self.client.get("/")
         self.assertEqual(response.status_code, 200)
+        self.assertIn("text/html", response.headers["content-type"])
+        self.assertIn("Obaid Gases LLC", response.text)
+
+    def test_api_root_endpoint(self):
+        response = self.client.get("/api")
+        self.assertEqual(response.status_code, 200)
         data = response.json()
         self.assertIn("message", data)
-        self.assertIn("documentation", data)
+        self.assertIn("dashboard", data)
 
     def test_pdf_generation(self):
         sample_data = StatementData(

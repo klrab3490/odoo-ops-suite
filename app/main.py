@@ -78,13 +78,33 @@ app.include_router(soa_router, prefix=settings.API_V1_PREFIX)
 app.include_router(email_tracker_router, prefix=settings.API_V1_PREFIX)
 
 
-@app.get("/", tags=["Root"])
-def root():
+from fastapi.responses import HTMLResponse
+import os
+
+templates_dir = os.path.join(os.path.dirname(__file__), "templates")
+dashboard_html_path = os.path.join(templates_dir, "dashboard.html")
+
+
+@app.get("/", response_class=HTMLResponse, tags=["Dashboard UI"])
+def dashboard():
+    """Interactive Web Dashboard for selecting accounts, templates, and sending SOAs."""
+    if os.path.exists(dashboard_html_path):
+        with open(dashboard_html_path, "r", encoding="utf-8") as f:
+            return HTMLResponse(content=f.read())
+    return HTMLResponse("<h1>Dashboard template not found</h1>")
+
+
+@app.get("/dashboard", response_class=HTMLResponse, tags=["Dashboard UI"])
+def dashboard_alias():
+    return dashboard()
+
+
+@app.get("/api", tags=["Root"])
+def api_root():
     return {
         "message": f"Welcome to {settings.APP_NAME}",
+        "dashboard": "/",
         "documentation": "/docs",
         "health": f"{settings.API_V1_PREFIX}/health",
-        "check_emails": f"{settings.API_V1_PREFIX}/emails/check-all-sent",
-        "check_soa_emails": f"{settings.API_V1_PREFIX}/emails/check-outstanding-statement-emails",
         "version": "1.0.0",
     }
