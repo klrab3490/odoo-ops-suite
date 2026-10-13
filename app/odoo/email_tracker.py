@@ -1,0 +1,394 @@
+import logging
+from datetime import date, datetime
+from typing import List, Optional, Dict, Any, Literal
+from app.odoo.client import OdooClient, odoo_client
+
+logger = logging.getLogger("odoo.email_tracker")
+
+# Pre-defined email templates tailored to credit delay levels
+REMINDER_TEMPLATES = {
+    "standard": {
+        "name": "Partner Outstanding: Sending (Standard)",
+        "subject": "Outstanding Statement of Account from Obaid Gases LLC",
+        "intro_p": "Please find attached the <strong>Outstanding Statement of Account (SOA)</strong> as on date, for your kind reference. We kindly request you to review the statement and arrange for the settlement of any pending dues at your earliest convenience.",
+        "urgency_badge": None,
+    },
+    "credit_exceeded": {
+        "name": "Partner Outstanding: Overdue (Credit Period Exceeded)",
+        "subject": "Payment Reminder – Invoices Exceeding Credit Period – Obaid Gases LLC",
+        "intro_p": "Our records indicate that your account has outstanding invoices that have <strong>exceeded the agreed credit period</strong>. We kindly request you to review the attached Statement of Account (SOA) and arrange for payment at your earliest convenience to maintain your credit facility in good standing.",
+        "urgency_badge": "NOTICE: Payment Past Due Credit Terms",
+    },
+    "urgent_supply_hold": {
+        "name": "Partner Outstanding: Urgent Notice (Supply Interruption Warning)",
+        "subject": "Urgent Payment Reminder – Overdue Account – Obaid Gases LLC",
+        "intro_p": "This is an <strong>urgent reminder</strong> regarding overdue invoices on your account that are significantly past the agreed credit terms. We kindly request you to arrange payment <strong>immediately</strong> to prevent any interruption to your account and to ensure the continuous supply of products and services.",
+        "urgency_badge": "CRITICAL: Immediate Payment Required to Avoid Supply Suspension",
+    },
+}
+
+
+class EmailTrackerService:
+    """
+    Monitors, audits, and verifies email delivery in Odoo for Partner Outstanding Statements.
+    Provides support for customized email bodies based on credit period delays.
+    """
+
+    def __init__(self, client: Optional[OdooClient] = None):
+        self.odoo = client or odoo_client
+
+    def audit_partner_outstanding_emails(
+        self,
+        min_balance: float = 0.01,
+        target_date: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Comprehensive audit of the 58 customers in Obaid Gases 'partner.outstanding'.
+        """
+        recs = self.odoo.search_read(
+            "partner.outstanding",
+            domain=[("outstanding_amount", ">=", min_balance)],
+            fields=[
+                "id", "name", "partner_id", "email", "mobile",
+                "original_amount", "outstanding_amount", "due_amount", "overdue_amount"
+            ],
+            order="outstanding_amount desc",
+            limit=200,
+        )
+
+        total_customers = len(recs)
+        res_ids = [r["id"] for r in recs]
+
+        msg_domain: List[Any] = [
+            ("model", "=", "partner.outstanding"),
+            ("res_id", "in", res_ids),
+            ("subject", "ilike", "Outstanding"),
+        ]
+        if target_date and target_date != "all":
+            msg_domain.append(("date", ">=", f"{target_date} 00:00:00"))
+            msg_domain.append(("date", "<=", f"{target_date} 23:59:59"))
+
+        msgs = self.odoo.search_read(
+            "mail.message",
+            domain=msg_domain,
+            fields=["id", "res_id", "subject", "date", "notification_ids"],
+            order="date desc",
+            limit=1000,
+        )
+
+        msgs_by_res: Dict[int, List[Dict[str, Any]]] = {}
+        notif_ids: List[int] = []
+        for m in msgs:
+            msgs_by_res.setdefault(m["res_id"], []).append(m)
+            notif_ids.extend(m.get("notification_ids") or [])
+
+        notifs: Dict[int, Dict[str, Any]] = {}
+        if notif_ids:
+            notif_records = self.odoo.search_read(
+                "mail.notification",
+                domain=[("id", "in", notif_ids)],
+                fields=["id", "notification_status", "failure_reason", "failure_type"],
+                limit=1000,
+            )
+            for nr in notif_records:
+                notifs[nr["id"]] = nr
+
+        delivered_list: List[Dict[str, Any]] = []
+        failed_list: List[Dict[str, Any]] = []
+        not_sent_list: List[Dict[str, Any]] = []
+
+        for r in recs:
+            rid = r["id"]
+            cust_msgs = msgs_by_res.get(rid, [])
+
+            if not cust_msgs:
+                not_sent_list.append({
+                    "outstanding_id": rid,
+                    "partner_id": r["partner_id"][0] if r.get("partner_id") else None,
+                    "customer_name": r["name"],
+                    "email": r["email"] or None,
+                    "outstanding_balance": r["outstanding_amount"],
+                    "reason": "Missing email address in Odoo" if not r["email"] else "Never sent yet",
+                })
+            else:
+                latest = cust_msgs[0]
+                nids = latest.get("notification_ids") or []
+                statuses = [notifs[nid]["notification_status"] for nid in nids if nid in notifs]
+                fail_reasons = [notifs[nid]["failure_reason"] for nid in nids if notifs.get(nid, {}).get("failure_reason")]
+
+                status_label = statuses[0] if statuses else "sent"
+                is_failed = any(s in ("exception", "bounce") for s in statuses)
+
+                item_info = {
+                    "outstanding_id": rid,
+                    "partner_id": r["partner_id"][0] if r.get("partner_id") else None,
+                    "customer_name": r["name"],
+                    "email": r["email"],
+                    "outstanding_balance": r["outstanding_amount"],
+                    "last_email_date": latest["date"],
+                    "subject": latest["subject"],
+                    "status": status_label,
+                    "failure_reason": fail_reasons[0] if fail_reasons else None,
+                }
+
+                if is_failed:
+                    failed_list.append(item_info)
+                else:
+                    delivered_list.append(item_info)
+
+        all_sent = (len(failed_list) == 0 and len(not_sent_list) == 0)
+
+        return {
+            "check_timestamp": datetime.now().isoformat(),
+            "target_date": target_date or "all",
+            "all_emails_sent": all_sent,
+            "summary": {
+                "total_outstanding_customers": total_customers,
+                "successfully_delivered_count": len(delivered_list),
+                "failed_bounced_count": len(failed_list),
+                "not_sent_count": len(not_sent_list),
+                "delivery_rate_percentage": round((len(delivered_list) / total_customers * 100), 1) if total_customers > 0 else 0.0,
+            },
+            "status_verdict": (
+                "ALL SENT: Every outstanding customer was successfully emailed."
+                if all_sent
+                else f"PENDING ATTENTION: {len(delivered_list)}/{total_customers} customers emailed. {len(not_sent_list)} not sent yet, {len(failed_list)} failed."
+            ),
+            "delivered_customers": delivered_list,
+            "failed_customers": failed_list,
+            "not_sent_customers": not_sent_list,
+        }
+
+    def render_customized_html_body(
+        self,
+        partner_name: str,
+        outstanding_amount: float,
+        reminder_level: str = "credit_exceeded",
+        custom_note: Optional[str] = None,
+    ) -> str:
+        """
+        Renders an HTML email body customized to the customer's credit delay level.
+        Preserves Obaid Gases LLC branding, typography, and sign-off.
+        """
+        config = REMINDER_TEMPLATES.get(reminder_level, REMINDER_TEMPLATES["credit_exceeded"])
+        intro_text = config["intro_p"]
+        badge_html = ""
+        if config["urgency_badge"]:
+            badge_color = "#C53030" if reminder_level == "urgent_supply_hold" else "#C05621"
+            badge_bg = "#FFF5F5" if reminder_level == "urgent_supply_hold" else "#FFFAF0"
+            badge_html = f"""
+            <div style="background-color: {badge_bg}; border-left: 4px solid {badge_color}; padding: 10px 14px; margin-bottom: 14px; font-size: 13px; font-weight: bold; color: {badge_color};">
+                {config["urgency_badge"]}
+            </div>
+            """
+
+        note_html = ""
+        if custom_note:
+            note_html = f"""
+            <div style="background-color: #EBF8FF; border-left: 4px solid #3182CE; padding: 10px 14px; margin: 14px 0; font-size: 13px; color: #2B6CB0;">
+                <strong>Special Note from Accounts:</strong><br/>
+                {custom_note}
+            </div>
+            """
+
+        return f"""<div style="margin: 2px; padding: 2px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 14px; color: #2D3748; line-height: 1.6;">
+    {badge_html}
+    <p>Dear {partner_name},</p>
+    <p>Greetings from <strong>Obaid Gases LLC</strong>.</p>
+    <p>{intro_text}</p>
+    {note_html}
+    <div style="background-color: #F7FAFC; border: 1px solid #E2E8F0; padding: 12px 16px; border-radius: 6px; margin: 16px 0; display: inline-block;">
+        <strong>Total Outstanding Balance:</strong> <span style="color: #E53E3E; font-size: 16px; font-weight: bold;">AED {outstanding_amount:,.2f}</span>
+    </div>
+    <p>If payment has already been processed, please accept our thanks and kindly share the transfer receipt or advice so we can reconcile your account accordingly.</p>
+    <p>If you require any clarification, please do not hesitate to contact our Finance Department.</p>
+    <p>We appreciate your prompt attention to this matter and thank you for your cooperation.</p>
+    <br/>
+    <div><b>Best regards,</b></div>
+    <div><b>Rahul A B,</b></div>
+    <div><b>Finance Department,</b></div>
+    <div><b>Obaid Gases LLC</b></div>
+    <div style="margin-top: 6px;">
+        <span style="font-weight: bold;">+971523535577</span><br/>
+        <a href="https://www.obaidgases.com" style="color: #008f8c; text-decoration: none; font-weight: bold;">https://www.obaidgases.com</a>
+    </div>
+</div>"""
+
+    def send_customized_statement_email(
+        self,
+        outstanding_id: int,
+        reminder_level: str = "credit_exceeded",
+        custom_subject: Optional[str] = None,
+        custom_note: Optional[str] = None,
+        recipient_email_override: Optional[str] = None,
+        force_send: bool = True,
+    ) -> Dict[str, Any]:
+        """
+        Send a customized Statement of Account email to a customer with an updated body
+        matching their credit delay severity.
+        """
+        # 1. Fetch partner.outstanding record
+        recs = self.odoo.search_read(
+            "partner.outstanding",
+            domain=[("id", "=", outstanding_id)],
+            fields=["id", "name", "partner_id", "email", "outstanding_amount", "overdue_amount"],
+            limit=1,
+        )
+        if not recs:
+            raise ValueError(f"partner.outstanding ID {outstanding_id} not found.")
+
+        rec = recs[0]
+        recipient = recipient_email_override or rec.get("email")
+        if not recipient:
+            raise ValueError(f"No recipient email found for {rec['name']} (ID {outstanding_id}).")
+
+        # 2. Determine subject & body
+        template_cfg = REMINDER_TEMPLATES.get(reminder_level, REMINDER_TEMPLATES["credit_exceeded"])
+        subject = custom_subject or template_cfg["subject"]
+        body_html = self.render_customized_html_body(
+            partner_name=rec["name"],
+            outstanding_amount=rec["outstanding_amount"],
+            reminder_level=reminder_level,
+            custom_note=custom_note,
+        )
+
+        # 3. Generate Statement PDF Report (Report ID: 627)
+        pdf_bytes = None
+        try:
+            pdf_bytes = self.odoo.render_report("partner_outstanding_statement.report_partner_outstanding", [outstanding_id])
+        except Exception:
+            try:
+                pdf_bytes = self.odoo.render_report("627", [outstanding_id])
+            except Exception as e:
+                logger.warning(f"Could not render report 627: {e}")
+
+        # 4. Attach PDF to Odoo if rendered
+        attachment_ids = []
+        if pdf_bytes:
+            filename = f"Outstanding - {rec['name']}.pdf"
+            att_id = self.odoo.create_attachment(
+                name=filename,
+                file_bytes=pdf_bytes,
+                res_model="partner.outstanding",
+                res_id=outstanding_id,
+            )
+            attachment_ids.append(att_id)
+
+        # 5. Create and dispatch mail.mail
+        partner_ref_id = rec["partner_id"][0] if rec.get("partner_id") else None
+        mail_vals: Dict[str, Any] = {
+            "subject": subject,
+            "body_html": body_html,
+            "email_to": recipient,
+            "model": "partner.outstanding",
+            "res_id": outstanding_id,
+            "auto_delete": False,
+        }
+        if attachment_ids:
+            mail_vals["attachment_ids"] = [(6, 0, attachment_ids)]
+        if partner_ref_id:
+            mail_vals["recipient_ids"] = [(4, partner_ref_id)]
+
+        mail_id = self.odoo.execute_kw("mail.mail", "create", [mail_vals])
+        if force_send:
+            self.odoo.execute_kw("mail.mail", "send", [[mail_id]])
+
+        # 6. Post a message to Chatter so it is permanently visible in Odoo's Chatter!
+        try:
+            self.odoo.execute_kw(
+                "partner.outstanding",
+                "message_post",
+                [[outstanding_id]],
+                {
+                    "body": body_html,
+                    "subject": subject,
+                    "message_type": "email",
+                    "subtype_xmlid": "mail.mt_comment",
+                    "attachment_ids": attachment_ids,
+                }
+            )
+        except Exception as e:
+            logger.warning(f"Could not post message to chatter: {e}")
+
+        return {
+            "status": "sent",
+            "outstanding_id": outstanding_id,
+            "customer_name": rec["name"],
+            "recipient_email": recipient,
+            "mail_id": mail_id,
+            "subject": subject,
+            "reminder_level": reminder_level,
+            "outstanding_balance": rec["outstanding_amount"],
+            "message": f"Successfully sent customized {reminder_level} statement to {rec['name']} ({recipient}).",
+        }
+
+    def register_odoo_mail_templates(self) -> Dict[str, Any]:
+        """
+        Creates the additional reminder templates permanently inside Odoo's mail.template model
+        so they are available in Odoo's dropdown menu as well.
+        """
+        report_template_ids = [627]  # Standard Outstanding Statement report
+        created = []
+
+        for level, cfg in REMINDER_TEMPLATES.items():
+            if level == "standard":
+                continue  # Template 25 already exists for standard
+
+            # Check if template with this name already exists
+            existing = self.odoo.search_read(
+                "mail.template",
+                domain=[("name", "=", cfg["name"]), ("model", "=", "partner.outstanding")],
+                fields=["id"],
+                limit=1,
+            )
+            if existing:
+                created.append({"level": level, "name": cfg["name"], "id": existing[0]["id"], "status": "already_exists"})
+                continue
+
+            sample_body = self.render_customized_html_body(
+                partner_name="${object.partner_id.name}",
+                outstanding_amount=0.0,
+                reminder_level=level,
+            )
+
+            vals = {
+                "name": cfg["name"],
+                "model_id": self.odoo.search_read("ir.model", [("model", "=", "partner.outstanding")], ["id"])[0]["id"],
+                "subject": cfg["subject"],
+                "body_html": sample_body,
+                "email_to": "${(object.email or object.partner_id.email or '')|safe}",
+                "report_template_ids": [(6, 0, report_template_ids)],
+            }
+            new_id = self.odoo.execute_kw("mail.template", "create", [vals])
+            created.append({"level": level, "name": cfg["name"], "id": new_id, "status": "created"})
+
+        return {"status": "success", "templates": created}
+
+    def retry_failed_emails(self) -> Dict[str, Any]:
+        """Reset failed emails in Odoo and trigger immediate send."""
+        domain: List[Any] = [("state", "=", "exception")]
+        records = self.odoo.search_read("mail.mail", domain=domain, fields=["id"], limit=200)
+        mail_ids = [r["id"] for r in records]
+
+        if not mail_ids:
+            return {"retried_count": 0, "message": "No failed emails found in exception state."}
+
+        self.odoo.execute_kw("mail.mail", "write", [mail_ids, {"state": "outgoing", "failure_reason": False}])
+        self.odoo.execute_kw("mail.mail", "send", [mail_ids])
+        return {"retried_count": len(mail_ids), "mail_ids": mail_ids, "message": f"Retried {len(mail_ids)} emails."}
+
+    def flush_outgoing_queue(self) -> Dict[str, Any]:
+        """Force Odoo to process pending outgoing mail queue."""
+        try:
+            self.odoo.execute_kw("mail.mail", "process_email_queue", [])
+            return {"success": True, "message": "Triggered Odoo mail queue processing successfully."}
+        except Exception:
+            outgoing = self.odoo.search_read("mail.mail", domain=[("state", "=", "outgoing")], fields=["id"], limit=100)
+            ids = [r["id"] for r in outgoing]
+            if ids:
+                self.odoo.execute_kw("mail.mail", "send", [ids])
+                return {"success": True, "message": f"Directly sent {len(ids)} outgoing emails."}
+            return {"success": True, "message": "No outgoing emails pending in queue."}
+
+
+email_tracker_service = EmailTrackerService()

@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Statement of Account - {{ company.name }}</title>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+      margin: 0;
+      padding: 0;
+      background-color: #f4f6f8;
+      color: #333333;
+      -webkit-font-smoothing: antialiased;
+    }
+    .wrapper {
+      max-width: 650px;
+      margin: 20px auto;
+      background-color: #ffffff;
+      border-radius: 8px;
+      overflow: hidden;
+      box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+    }
+    .header {
+      background-color: #1a365d;
+      color: #ffffff;
+      padding: 28px 32px;
+    }
+    .header h1 {
+      margin: 0 0 4px 0;
+      font-size: 22px;
+      font-weight: 700;
+      letter-spacing: -0.5px;
+    }
+    .header p {
+      margin: 0;
+      font-size: 13px;
+      opacity: 0.85;
+    }
+    .content {
+      padding: 32px;
+    }
+    .greeting {
+      font-size: 16px;
+      font-weight: 600;
+      margin-bottom: 12px;
+      color: #2d3748;
+    }
+    .intro-text {
+      font-size: 14px;
+      line-height: 1.6;
+      color: #4a5568;
+      margin-bottom: 24px;
+    }
+    .custom-message-box {
+      background-color: #ebf8ff;
+      border-left: 4px solid #3182ce;
+      padding: 12px 16px;
+      margin-bottom: 24px;
+      font-size: 13px;
+      color: #2b6cb0;
+      border-radius: 0 4px 4px 0;
+    }
+    .summary-card {
+      background-color: #f7fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 6px;
+      padding: 20px;
+      margin-bottom: 24px;
+      display: flex;
+      justify-content: space-between;
+    }
+    .summary-item {
+      text-align: center;
+      flex: 1;
+    }
+    .summary-item .label {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      color: #718096;
+      margin-bottom: 6px;
+    }
+    .summary-item .value {
+      font-size: 20px;
+      font-weight: 700;
+      color: #1a365d;
+    }
+    .summary-item .value.overdue {
+      color: #e53e3e;
+    }
+    .alert-banner {
+      background-color: #fffaf0;
+      border-left: 4px solid #dd6b20;
+      padding: 12px 16px;
+      margin-bottom: 24px;
+      font-size: 13px;
+      color: #9c4221;
+      border-radius: 0 4px 4px 0;
+    }
+    .section-title {
+      font-size: 14px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      color: #2d3748;
+      margin-bottom: 12px;
+      border-bottom: 2px solid #edf2f7;
+      padding-bottom: 6px;
+    }
+    table.data-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-bottom: 24px;
+      font-size: 12px;
+    }
+    table.data-table th {
+      background-color: #edf2f7;
+      color: #4a5568;
+      text-align: left;
+      padding: 8px 10px;
+      font-weight: 600;
+    }
+    table.data-table td {
+      padding: 10px;
+      border-bottom: 1px solid #e2e8f0;
+      color: #2d3748;
+    }
+    table.data-table td.amount {
+      text-align: right;
+      font-family: SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+    table.data-table th.amount {
+      text-align: right;
+    }
+    .tag-overdue {
+      color: #c53030;
+      font-weight: 600;
+      background-color: #fed7d7;
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-size: 10px;
+    }
+    .tag-current {
+      color: #2b6cb0;
+      background-color: #bee3f8;
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-size: 10px;
+    }
+    .aging-grid {
+      display: table;
+      width: 100%;
+      table-layout: fixed;
+      margin-bottom: 24px;
+      border: 1px solid #e2e8f0;
+      border-radius: 6px;
+      overflow: hidden;
+    }
+    .aging-cell {
+      display: table-cell;
+      padding: 10px 4px;
+      text-align: center;
+      border-right: 1px solid #e2e8f0;
+      background-color: #f7fafc;
+    }
+    .aging-cell:last-child {
+      border-right: none;
+    }
+    .aging-cell .lbl {
+      font-size: 10px;
+      color: #718096;
+      margin-bottom: 4px;
+    }
+    .aging-cell .amt {
+      font-size: 12px;
+      font-weight: 600;
+      color: #2d3748;
+    }
+    .pdf-notice {
+      background-color: #f0fff4;
+      border: 1px dashed #68d391;
+      padding: 12px 16px;
+      border-radius: 6px;
+      font-size: 13px;
+      color: #22543d;
+      margin-bottom: 24px;
+      display: flex;
+      align-items: center;
+    }
+    .payment-info {
+      background-color: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 6px;
+      padding: 16px;
+      font-size: 12px;
+      color: #4a5568;
+      line-height: 1.5;
+      margin-bottom: 20px;
+    }
+    .payment-info strong {
+      color: #1a202c;
+    }
+    .footer {
+      background-color: #edf2f7;
+      padding: 20px 32px;
+      font-size: 11px;
+      color: #718096;
+      text-align: center;
+      line-height: 1.5;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrapper">
+    <div class="header">
+      <h1>Statement of Account</h1>
+      <p>{{ company.name }} &bull; Statement Date: {{ statement.statement_date }}</p>
+    </div>
+
+    <div class="content">
+      <div class="greeting">Dear {{ statement.partner_name }},</div>
+      <div class="intro-text">
+        Please find below a summary of your account with <strong>{{ company.name }}</strong> as of <strong>{{ statement.statement_date }}</strong>.
+        {% if attach_pdf %}
+        A formal PDF copy of this Statement of Account is also attached for your records and accounting reconciliation.
+        {% endif %}
+      </div>
+
+      {% if custom_message %}
+      <div class="custom-message-box">
+        <strong>Note from Accounts:</strong><br/>
+        {{ custom_message }}
+      </div>
+      {% endif %}
+
+      <!-- Top Summary -->
+      <table style="width: 100%; margin-bottom: 20px; border-collapse: collapse;">
+        <tr>
+          <td style="padding: 12px; background: #f7fafc; border: 1px solid #e2e8f0; text-align: center;">
+            <div style="font-size: 11px; color: #718096; text-transform: uppercase;">Total Invoiced</div>
+            <div style="font-size: 18px; font-weight: bold; color: #2d3748; margin-top: 4px;">{{ statement.currency_symbol }}{{ "%.2f"|format(statement.total_invoiced) }}</div>
+          </td>
+          <td style="padding: 12px; background: #f7fafc; border: 1px solid #e2e8f0; text-align: center;">
+            <div style="font-size: 11px; color: #718096; text-transform: uppercase;">Total Paid</div>
+            <div style="font-size: 18px; font-weight: bold; color: #38a169; margin-top: 4px;">{{ statement.currency_symbol }}{{ "%.2f"|format(statement.total_paid) }}</div>
+          </td>
+          <td style="padding: 12px; background: #fff5f5; border: 1px solid #feb2b2; text-align: center;">
+            <div style="font-size: 11px; color: #c53030; text-transform: uppercase; font-weight: bold;">Total Outstanding</div>
+            <div style="font-size: 18px; font-weight: bold; color: #e53e3e; margin-top: 4px;">{{ statement.currency_symbol }}{{ "%.2f"|format(statement.total_residual) }}</div>
+          </td>
+        </tr>
+      </table>
+
+      <!-- Aging Summary -->
+      <div class="section-title">Aging Analysis</div>
+      <table style="width: 100%; border-collapse: collapse; margin-bottom: 24px; border: 1px solid #e2e8f0;">
+        <tr style="background-color: #2b6cb0; color: #ffffff; font-size: 11px;">
+          <th style="padding: 6px; text-align: center;">Current</th>
+          <th style="padding: 6px; text-align: center;">1-30 Days</th>
+          <th style="padding: 6px; text-align: center;">31-60 Days</th>
+          <th style="padding: 6px; text-align: center;">61-90 Days</th>
+          <th style="padding: 6px; text-align: center;">90+ Days</th>
+        </tr>
+        <tr style="background-color: #f7fafc; font-size: 12px; font-weight: 600; text-align: center;">
+          <td style="padding: 8px; border: 1px solid #e2e8f0;">{{ statement.currency_symbol }}{{ "%.2f"|format(statement.aging.current) }}</td>
+          <td style="padding: 8px; border: 1px solid #e2e8f0;">{{ statement.currency_symbol }}{{ "%.2f"|format(statement.aging.days_1_30) }}</td>
+          <td style="padding: 8px; border: 1px solid #e2e8f0;">{{ statement.currency_symbol }}{{ "%.2f"|format(statement.aging.days_31_60) }}</td>
+          <td style="padding: 8px; border: 1px solid #e2e8f0;">{{ statement.currency_symbol }}{{ "%.2f"|format(statement.aging.days_61_90) }}</td>
+          <td style="padding: 8px; border: 1px solid #e2e8f0; color: #e53e3e;">{{ statement.currency_symbol }}{{ "%.2f"|format(statement.aging.days_90_plus) }}</td>
+        </tr>
+      </table>
+
+      <!-- Invoices Table -->
+      <div class="section-title">Open Invoices &amp; Transactions</div>
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Invoice #</th>
+            <th>Date</th>
+            <th>Due Date</th>
+            <th>Status</th>
+            <th class="amount">Total</th>
+            <th class="amount">Balance Due</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for inv in statement.invoices %}
+          <tr>
+            <td><strong>{{ inv.name }}</strong></td>
+            <td>{{ inv.invoice_date or '-' }}</td>
+            <td>{{ inv.invoice_date_due or '-' }}</td>
+            <td>
+              {% if inv.is_overdue %}
+                <span class="tag-overdue">Overdue ({{ inv.days_overdue }}d)</span>
+              {% else %}
+                <span class="tag-current">Current</span>
+              {% endif %}
+            </td>
+            <td class="amount">{{ statement.currency_symbol }}{{ "%.2f"|format(inv.amount_total) }}</td>
+            <td class="amount"><strong>{{ statement.currency_symbol }}{{ "%.2f"|format(inv.amount_residual) }}</strong></td>
+          </tr>
+          {% else %}
+          <tr>
+            <td colspan="6" style="text-align: center; color: #718096; padding: 16px;">
+              No open invoices found. Your account is fully balanced!
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+
+      {% if attach_pdf %}
+      <div class="pdf-notice">
+        <span>📎 <strong>Attachment:</strong> A detailed PDF statement (<code>Statement_{{ statement.partner_id }}_{{ statement.statement_date }}.pdf</code>) is attached to this email.</span>
+      </div>
+      {% endif %}
+
+      <!-- Remittance / Payment info -->
+      <div class="payment-info">
+        <strong>Bank Wire &amp; Payment Instructions:</strong><br/>
+        {{ company.bank_details|replace('\n', '<br/>') }}<br/><br/>
+        <em>{{ company.payment_terms }}</em>
+      </div>
+
+      <div style="font-size: 13px; color: #718096; line-height: 1.5;">
+        If you have already processed payment recently, please accept our thanks and disregard this reminder.
+        For any billing inquiries, feel free to reply directly to this email or reach us at <a href="mailto:{{ company.email }}" style="color: #3182ce;">{{ company.email }}</a>.
+      </div>
+    </div>
+
+    <div class="footer">
+      <strong>{{ company.name }}</strong> &bull; {{ company.address }}<br/>
+      Phone: {{ company.phone }} &bull; Email: {{ company.email }}<br/>
+      This is an automated Statement of Account notice from {{ company.name }} Accounts Receivable.
+    </div>
+  </div>
+</body>
+</html>
