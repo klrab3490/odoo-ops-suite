@@ -34,7 +34,7 @@
           <span>Swagger Docs</span>
         </a>
         <button onclick="refreshData()" class="px-3 py-1.5 rounded-md bg-teal-600 hover:bg-teal-500 text-white font-medium transition flex items-center space-x-1.5 shadow-sm">
-          <i data-lucide="refresh-cw" class="w-3.5 h-3.5" id="refresh-icon"></i>
+          <span id="refresh-icon-container" class="inline-flex items-center justify-center"><i data-lucide="refresh-cw" class="w-3.5 h-3.5" id="refresh-icon"></i></span>
           <span>Refresh Odoo Balances</span>
         </button>
       </div>
@@ -292,7 +292,7 @@
 
         <!-- Big Send Button -->
         <button id="send-button" onclick="confirmAndSend()" disabled class="px-5 py-2 rounded-lg bg-teal-600 hover:bg-teal-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-xs uppercase tracking-wider shadow-sm transition flex items-center space-x-2">
-          <i data-lucide="send" class="w-4 h-4"></i>
+          <span id="send-button-icon" class="inline-flex items-center justify-center"><i data-lucide="send" class="w-4 h-4"></i></span>
           <span id="send-button-text">Send SOA to Selected (0)</span>
         </button>
       </div>
@@ -438,13 +438,35 @@
     });
 
     async function loadData() {
-      const refreshIcon = document.getElementById('refresh-icon');
-      if (refreshIcon) refreshIcon.classList.add('animate-spin');
+      const refreshContainer = document.getElementById('refresh-icon-container');
+      if (refreshContainer) refreshContainer.classList.add('animate-spin');
+
+      const tbody = document.getElementById('customers-table-body');
+      if (customersData.length === 0 && tbody) {
+        tbody.innerHTML = `
+          <tr>
+            <td colspan="8" class="py-8 text-center text-slate-400">
+              <div class="flex items-center justify-center space-x-2">
+                <i data-lucide="loader-2" class="w-5 h-5 animate-spin text-teal-600"></i>
+                <span>Loading balances from Odoo...</span>
+              </div>
+            </td>
+          </tr>
+        `;
+        lucide.createIcons();
+      }
 
       try {
         const res = await fetch('/api/v1/emails/audit-outstanding');
+        if (!res.ok) {
+          throw new Error(`Server returned HTTP ${res.status}: ${res.statusText}`);
+        }
         const data = await res.json();
         
+        if (!data || !Array.isArray(data.delivered_customers) || !Array.isArray(data.not_sent_customers)) {
+          throw new Error('Invalid data structure received from Odoo audit endpoint');
+        }
+
         customersData = [
           ...data.delivered_customers.map(c => ({ ...c, is_delivered: true })),
           ...data.not_sent_customers.map(c => ({ ...c, is_delivered: false })),
@@ -457,9 +479,29 @@
         renderTable();
         populateMonthlyCompanyDropdown();
       } catch (err) {
+        console.error('Error loading Odoo data:', err);
         showToast('Failed to load Odoo data: ' + err.message, 'error');
+        if (customersData.length === 0 && tbody) {
+          tbody.innerHTML = `
+            <tr>
+              <td colspan="8" class="py-8 text-center text-rose-600 bg-rose-50/20">
+                <div class="flex flex-col items-center justify-center space-y-2">
+                  <i data-lucide="alert-circle" class="w-6 h-6 text-rose-500"></i>
+                  <span class="font-medium text-slate-800">Failed to load balances from Odoo</span>
+                  <span class="text-xs text-rose-600 font-mono">${err.message}</span>
+                  <button onclick="loadData()" class="mt-2 px-3 py-1.5 bg-teal-600 hover:bg-teal-500 text-white rounded-lg text-xs font-semibold shadow-xs transition flex items-center space-x-1">
+                    <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+                    <span>Retry Loading</span>
+                  </button>
+                </div>
+              </td>
+            </tr>
+          `;
+          lucide.createIcons();
+        }
       } finally {
-        if (refreshIcon) refreshIcon.classList.remove('animate-spin');
+        const refContainer = document.getElementById('refresh-icon-container');
+        if (refContainer) refContainer.classList.remove('animate-spin');
       }
     }
 
@@ -506,28 +548,77 @@
     async function loadMonthlyPending(id) {
       const emptyState = document.getElementById('monthly-empty-state');
       const contentState = document.getElementById('monthly-content-state');
+      const cardsGrid = document.getElementById('monthly-cards-grid');
+      const tableBody = document.getElementById('monthly-table-body');
 
       if (!id) {
         currentSelectedMonthlyId = null;
-        emptyState.classList.remove('hidden');
-        contentState.classList.add('hidden');
+        if (emptyState) emptyState.classList.remove('hidden');
+        if (contentState) contentState.classList.add('hidden');
         return;
       }
 
       currentSelectedMonthlyId = parseInt(id);
 
+      if (emptyState) emptyState.classList.add('hidden');
+      if (contentState) {
+        contentState.classList.remove('hidden');
+        contentState.classList.add('opacity-75');
+      }
+
+      if (cardsGrid) {
+        cardsGrid.innerHTML = `
+          <div class="col-span-1 sm:col-span-2 lg:col-span-3 py-8 text-center text-slate-400 bg-slate-50/60 rounded-xl border border-slate-200">
+            <div class="flex items-center justify-center space-x-2">
+              <i data-lucide="loader-2" class="w-5 h-5 animate-spin text-indigo-600"></i>
+              <span>Loading monthly breakdown for Account #${id}...</span>
+            </div>
+          </div>
+        `;
+        lucide.createIcons();
+      }
+
+      if (tableBody) {
+        tableBody.innerHTML = `
+          <tr>
+            <td colspan="6" class="py-6 text-center text-slate-400">
+              <div class="flex items-center justify-center space-x-2">
+                <i data-lucide="loader-2" class="w-5 h-5 animate-spin text-indigo-600"></i>
+                <span>Loading monthly invoices...</span>
+              </div>
+            </td>
+          </tr>
+        `;
+        lucide.createIcons();
+      }
+
       try {
-        contentState.classList.add('opacity-50');
         const res = await fetch(`/api/v1/emails/monthly-pending/${id}`);
-        if (!res.ok) throw new Error('Could not fetch monthly breakdown');
+        if (!res.ok) throw new Error(`HTTP ${res.status}: Could not fetch monthly breakdown`);
         const data = await res.json();
 
         renderMonthlyBreakdown(data);
-        emptyState.classList.add('hidden');
-        contentState.classList.remove('hidden', 'opacity-50');
       } catch (err) {
-        contentState.classList.remove('opacity-50');
+        console.error('Error loading monthly breakdown:', err);
         showToast('Error loading monthly breakdown: ' + err.message, 'error');
+        if (cardsGrid) {
+          cardsGrid.innerHTML = `
+            <div class="col-span-1 sm:col-span-2 lg:col-span-3 py-6 text-center text-rose-500 bg-rose-50/30 rounded-xl border border-rose-200">
+              Failed to load monthly data: ${err.message}
+            </div>
+          `;
+        }
+        if (tableBody) {
+          tableBody.innerHTML = `
+            <tr>
+              <td colspan="6" class="py-6 text-center text-rose-500">
+                Failed to load monthly data: ${err.message}
+              </td>
+            </tr>
+          `;
+        }
+      } finally {
+        if (contentState) contentState.classList.remove('opacity-75');
       }
     }
 
@@ -743,9 +834,34 @@
     }
 
     async function viewInvoices(id) {
+      const modal = document.getElementById('invoices-modal');
+      const tbody = document.getElementById('modal-invoices-body');
+      
+      document.getElementById('modal-company-name').innerText = `Loading Account #${id}...`;
+      document.getElementById('modal-total-outstanding').innerText = 'AED ...';
+      document.getElementById('modal-total-overdue').innerText = 'AED ...';
+      document.getElementById('modal-total-original').innerText = 'AED ...';
+      const pillsContainer = document.getElementById('modal-monthly-pills-container');
+      if (pillsContainer) pillsContainer.innerHTML = '';
+      
+      if (tbody) {
+        tbody.innerHTML = `
+          <tr>
+            <td colspan="6" class="py-8 text-center text-slate-400">
+              <div class="flex items-center justify-center space-x-2">
+                <i data-lucide="loader-2" class="w-5 h-5 animate-spin text-teal-600"></i>
+                <span>Loading invoice line items...</span>
+              </div>
+            </td>
+          </tr>
+        `;
+      }
+      modal.classList.remove('hidden');
+      lucide.createIcons();
+
       try {
         const res = await fetch(`/api/v1/emails/outstanding-lines/${id}`);
-        if (!res.ok) throw new Error('Could not fetch invoices');
+        if (!res.ok) throw new Error(`HTTP ${res.status}: Could not fetch invoices`);
         const data = await res.json();
 
         document.getElementById('modal-company-name').innerText = data.customer_name + ' (Invoices Breakdown)';
@@ -753,8 +869,6 @@
         document.getElementById('modal-total-overdue').innerText = 'AED ' + data.overdue_amount.toLocaleString('en-US', { minimumFractionDigits: 2 });
         document.getElementById('modal-total-original').innerText = 'AED ' + data.original_amount.toLocaleString('en-US', { minimumFractionDigits: 2 });
 
-        // Populate monthly pills inside modal
-        const pillsContainer = document.getElementById('modal-monthly-pills-container');
         if (pillsContainer) {
           pillsContainer.innerHTML = '<span class="text-[11px] font-bold text-indigo-900 uppercase tracking-wider mr-1">Monthly Pending:</span>';
           if (data.monthly_breakdown && data.monthly_breakdown.length > 0) {
@@ -769,9 +883,7 @@
           }
         }
 
-        const tbody = document.getElementById('modal-invoices-body');
         tbody.innerHTML = '';
-
         if (!data.invoices || data.invoices.length === 0) {
           tbody.innerHTML = `<tr><td colspan="6" class="py-6 text-center text-slate-400">No open invoice line items found.</td></tr>`;
         } else {
@@ -795,11 +907,18 @@
             tbody.appendChild(tr);
           });
         }
-
-        document.getElementById('invoices-modal').classList.remove('hidden');
         lucide.createIcons();
       } catch (err) {
         showToast('Error loading invoices: ' + err.message, 'error');
+        if (tbody) {
+          tbody.innerHTML = `
+            <tr>
+              <td colspan="6" class="py-6 text-center text-rose-500 bg-rose-50/20">
+                Failed to load invoice items: ${err.message}
+              </td>
+            </tr>
+          `;
+        }
       }
     }
 
@@ -865,12 +984,26 @@
     function updateSendButton() {
       const count = selectedIds.size;
       const btn = document.getElementById('send-button');
-      const text = document.getElementById('send-button-text');
+      const iconSpan = document.getElementById('send-button-icon');
+      const textSpan = document.getElementById('send-button-text');
       const badge = document.getElementById('selected-count-badge');
 
-      text.innerText = `Send SOA to Selected (${count})`;
-      badge.innerText = `(${count} selected)`;
-      btn.disabled = count === 0;
+      if (badge) badge.innerText = `(${count} selected)`;
+      if (btn) btn.disabled = count === 0;
+
+      if (iconSpan) {
+        iconSpan.innerHTML = `<i data-lucide="send" class="w-4 h-4"></i>`;
+        lucide.createIcons();
+      }
+      if (textSpan) {
+        textSpan.innerText = `Send SOA to Selected (${count})`;
+      } else if (btn) {
+        btn.innerHTML = `
+          <span id="send-button-icon" class="inline-flex items-center justify-center"><i data-lucide="send" class="w-4 h-4"></i></span>
+          <span id="send-button-text">Send SOA to Selected (${count})</span>
+        `;
+        lucide.createIcons();
+      }
     }
 
     function getSelectedTemplate() {
@@ -898,35 +1031,51 @@
       if (!confirm(msg)) return;
 
       const btn = document.getElementById('send-button');
-      btn.disabled = true;
-      btn.innerHTML = `<i data-lucide="loader-2" class="w-4 h-4 animate-spin"></i><span>Sending ${count} Statements...</span>`;
-      lucide.createIcons();
+      const iconSpan = document.getElementById('send-button-icon');
+      const textSpan = document.getElementById('send-button-text');
+
+      if (btn) btn.disabled = true;
+      if (iconSpan) {
+        iconSpan.innerHTML = `<i data-lucide="loader-2" class="w-4 h-4 animate-spin"></i>`;
+        lucide.createIcons();
+      }
+      if (textSpan) {
+        textSpan.innerText = `Sending ${count} Statements...`;
+      }
 
       let successCount = 0;
       let failCount = 0;
 
-      for (const id of Array.from(selectedIds)) {
-        try {
-          const res = await fetch('/api/v1/emails/send-customized-statement', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              outstanding_id: id,
-              reminder_level: template,
-              custom_note: customNote || null,
-              force_send: true,
-            }),
-          });
-          if (res.ok) successCount++;
-          else failCount++;
-        } catch (e) {
-          failCount++;
+      try {
+        for (const id of Array.from(selectedIds)) {
+          try {
+            const res = await fetch('/api/v1/emails/send-customized-statement', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                outstanding_id: id,
+                reminder_level: template,
+                custom_note: customNote || null,
+                force_send: true,
+              }),
+            });
+            if (res.ok) successCount++;
+            else failCount++;
+          } catch (e) {
+            console.error(`Error sending statement for ID ${id}:`, e);
+            failCount++;
+          }
         }
-      }
 
-      showToast(`Dispatched: ${successCount} sent successfully, ${failCount} failed.`, successCount > 0 ? 'success' : 'error');
-      clearSelection();
-      loadData();
+        showToast(`Dispatched: ${successCount} sent successfully, ${failCount} failed.`, successCount > 0 ? 'success' : 'error');
+      } catch (err) {
+        console.error('Fatal dispatch error:', err);
+        showToast('Unexpected dispatch failure: ' + err.message, 'error');
+      } finally {
+        clearSelection();
+        updateSendButton();
+        await loadData();
+      }
     }
 
     function previewEmail(id) {
