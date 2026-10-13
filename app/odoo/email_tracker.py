@@ -8,18 +8,21 @@ logger = logging.getLogger("odoo.email_tracker")
 # Pre-defined email templates tailored to credit delay levels
 REMINDER_TEMPLATES = {
     "standard": {
-        "name": "Partner Outstanding: Sending (Standard)",
+        "template_id": 25,
+        "name": "Partner Outstanding: Sending",
         "subject": "Outstanding Statement of Account from Obaid Gases LLC",
         "intro_p": "Please find attached the <strong>Outstanding Statement of Account (SOA)</strong> as on date, for your kind reference. We kindly request you to review the statement and arrange for the settlement of any pending dues at your earliest convenience.",
         "urgency_badge": None,
     },
     "credit_exceeded": {
+        "template_id": 28,
         "name": "Partner Outstanding: Overdue (Credit Period Exceeded)",
         "subject": "Payment Reminder – Invoices Exceeding Credit Period – Obaid Gases LLC",
         "intro_p": "Our records indicate that your account has outstanding invoices that have <strong>exceeded the agreed credit period</strong>. We kindly request you to review the attached Statement of Account (SOA) and arrange for payment at your earliest convenience to maintain your credit facility in good standing.",
         "urgency_badge": "NOTICE: Payment Past Due Credit Terms",
     },
     "urgent_supply_hold": {
+        "template_id": 29,
         "name": "Partner Outstanding: Urgent Notice (Supply Interruption Warning)",
         "subject": "Urgent Payment Reminder – Overdue Account – Obaid Gases LLC",
         "intro_p": "This is an <strong>urgent reminder</strong> regarding overdue invoices on your account that are significantly past the agreed credit terms. We kindly request you to arrange payment <strong>immediately</strong> to prevent any interruption to your account and to ensure the continuous supply of products and services.",
