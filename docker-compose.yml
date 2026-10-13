@@ -12,6 +12,8 @@ services:
     environment:
       - PYTHONUNBUFFERED=1
       - PORT=${PORT:-8000}
+    volumes:
+      - ./app:/app/app
     healthcheck:
       test: ["CMD", "python3", "-c", "import urllib.request, os; port = os.environ.get('PORT', '8000'); urllib.request.urlopen(f'http://localhost:{port}/api/v1/health')"]
       interval: 30s

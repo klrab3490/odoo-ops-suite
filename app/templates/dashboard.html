@@ -1067,14 +1067,18 @@
           }
         }
 
+        // Immediately restore the button and stop spinner before toast & background refresh
+        clearSelection();
+        updateSendButton();
+
         showToast(`Dispatched: ${successCount} sent successfully, ${failCount} failed.`, successCount > 0 ? 'success' : 'error');
+        await loadData();
       } catch (err) {
         console.error('Fatal dispatch error:', err);
         showToast('Unexpected dispatch failure: ' + err.message, 'error');
       } finally {
         clearSelection();
         updateSendButton();
-        await loadData();
       }
     }
 
