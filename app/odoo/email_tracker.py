@@ -206,14 +206,15 @@ class EmailTrackerService:
     <p>If payment has already been processed, please accept our thanks and kindly share the transfer receipt or advice so we can reconcile your account accordingly.</p>
     <p>If you require any clarification, please do not hesitate to contact our Finance Department.</p>
     <p>We appreciate your prompt attention to this matter and thank you for your cooperation.</p>
-    <br/>
-    <div><b>Best regards,</b></div>
-    <div><b>Rahul A B,</b></div>
-    <div><b>Finance Department,</b></div>
-    <div><b>Obaid Gases LLC</b></div>
-    <div style="margin-top: 6px;">
-        <span style="font-weight: bold;">+971523535577</span><br/>
-        <a href="https://www.obaidgases.com" style="color: #008f8c; text-decoration: none; font-weight: bold;">https://www.obaidgases.com</a>
+    <div>
+        <p style="margin: 16px 0 2px 0; font-size: 14px; line-height: 1.5; color: #495057;">
+            Best regards,<br/>
+            Rahul A B,<br/>
+            Finance Department,<br/>
+            Obaid Gases LLC<br/>
+            +971523535577<br/>
+            <a href="https://www.obaidgases.com" style="color: #008f8c; text-decoration: none;">https://www.obaidgases.com</a>
+        </p>
     </div>
 </div>"""
 
