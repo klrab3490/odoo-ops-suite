@@ -292,6 +292,7 @@ class EmailTrackerService:
             "subject": subject,
             "body_html": body_html,
             "email_to": recipient,
+            "auto_delete": False,
         }
         partner_ref_id = rec["partner_id"][0] if rec.get("partner_id") else None
         if partner_ref_id:
