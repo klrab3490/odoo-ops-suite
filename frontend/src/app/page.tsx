@@ -241,8 +241,8 @@ export default function DashboardPage() {
         failedCount={auditData?.summary.failed_bounced_count || auditData?.summary.failed_count || 0}
       />
 
-      {/* Main Workspace */}
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+      {/* Main Workspace (Full Width) */}
+      <main className="w-full px-4 sm:px-6 lg:px-8 py-6 space-y-6">
         {/* KPI Summary Cards */}
         <StatsCards
           summary={auditData?.summary || null}
