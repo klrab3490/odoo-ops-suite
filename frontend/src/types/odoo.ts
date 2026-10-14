@@ -62,9 +62,11 @@ export interface CustomerDetailResponse {
   outstanding_id: number;
   customer_name: string;
   email: string | null;
-  outstanding_amount: number;
-  overdue_amount: number;
-  original_amount: number;
+  outstanding_amount?: number;
+  total_outstanding?: number;
+  overdue_amount?: number;
+  total_overdue?: number;
+  original_amount?: number;
   invoices: InvoiceItem[];
   monthly_breakdown: MonthlyBreakdownItem[];
 }

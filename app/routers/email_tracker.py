@@ -56,8 +56,11 @@ def get_monthly_pending(outstanding_id: int):
             "outstanding_id": data["outstanding_id"],
             "customer_name": data["customer_name"],
             "email": data["email"],
-            "total_outstanding": data["outstanding_amount"],
-            "total_overdue": data["overdue_amount"],
+            "outstanding_amount": data.get("outstanding_amount", 0.0),
+            "total_outstanding": data.get("outstanding_amount", 0.0),
+            "overdue_amount": data.get("overdue_amount", 0.0),
+            "total_overdue": data.get("overdue_amount", 0.0),
+            "original_amount": data.get("original_amount", 0.0),
             "monthly_breakdown": data["monthly_breakdown"],
             "invoices": data["invoices"],
         }

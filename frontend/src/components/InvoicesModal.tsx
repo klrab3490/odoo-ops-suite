@@ -158,10 +158,10 @@ export function InvoicesModal({ outstandingId, onClose, onError }: InvoicesModal
                         <td className="py-2.5 px-3 text-slate-600">{inv.invoice_date || "-"}</td>
                         <td className="py-2.5 px-3 text-slate-600">{inv.due_date || "-"}</td>
                         <td className="py-2.5 px-3 text-right font-mono text-slate-600">
-                          AED {inv.invoice_amount.toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                          AED {(inv.invoice_amount || 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}
                         </td>
                         <td className="py-2.5 px-3 text-right font-mono font-bold text-slate-900">
-                          AED {inv.outstanding_amount.toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                          AED {(inv.outstanding_amount || 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}
                         </td>
                         <td className="py-2.5 px-3 text-center">
                           {inv.is_overdue ? (

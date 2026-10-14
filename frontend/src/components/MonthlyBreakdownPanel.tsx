@@ -252,7 +252,7 @@ export function MonthlyBreakdownPanel({
                   Total Pending
                 </span>
                 <div className="text-lg font-bold font-mono text-slate-900">
-                  AED {detail.outstanding_amount.toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                  AED {(detail.outstanding_amount ?? detail.total_outstanding ?? 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}
                 </div>
               </div>
 
@@ -261,7 +261,7 @@ export function MonthlyBreakdownPanel({
                   Overdue Past Credit
                 </span>
                 <div className="text-lg font-bold font-mono text-rose-600">
-                  AED {detail.overdue_amount.toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                  AED {(detail.overdue_amount ?? detail.total_overdue ?? 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}
                 </div>
               </div>
 
@@ -308,7 +308,7 @@ export function MonthlyBreakdownPanel({
                     </div>
 
                     <div className="mt-2 text-lg font-bold font-mono text-slate-900">
-                      AED {m.total_pending.toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                      AED {(m.total_pending || 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}
                     </div>
 
                     {/* Progress Bar of Total Debt */}
@@ -357,20 +357,20 @@ export function MonthlyBreakdownPanel({
                     <tr key={m.month_key} className="hover:bg-slate-50/80 transition">
                       <td className="py-2.5 px-3.5 font-semibold text-slate-900">{m.month_label}</td>
                       <td className="py-2.5 px-3.5 text-right font-mono font-bold text-slate-900">
-                        AED {m.total_pending.toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                        AED {(m.total_pending || 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}
                       </td>
                       <td className="py-2.5 px-3.5 text-right font-mono text-slate-600">
-                        AED {m.original_invoiced.toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                        AED {(m.original_invoiced || 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}
                       </td>
                       <td className="py-2.5 px-3.5 text-center">
                         <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-medium">
-                          {m.unpaid_invoices_count}
+                          {m.unpaid_invoices_count || 0}
                         </span>
                       </td>
                       <td className="py-2.5 px-3.5 text-right font-mono">
                         {m.overdue_pending > 0 ? (
                           <span className="text-rose-600 font-bold">
-                            AED {m.overdue_pending.toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                            AED {(m.overdue_pending || 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}
                           </span>
                         ) : (
                           <span className="text-emerald-600">AED 0.00</span>
