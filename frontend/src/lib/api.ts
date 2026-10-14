@@ -77,8 +77,26 @@ export async function registerOdooTemplates() {
   return handleResponse<{ status: string; message: string }>(res);
 }
 
-export async function checkBackendHealth() {
+export interface OdooHealthDetail {
+  status: "connected" | "disconnected";
+  url?: string;
+  database?: string;
+  username?: string;
+  server_version?: string | null;
+  authenticated_uid?: number | null;
+  error?: string | null;
+}
+
+export interface BackendHealthResponse {
+  status: "online" | "offline";
+  app_name?: string;
+  environment?: string;
+  email_mode?: string;
+  odoo: OdooHealthDetail;
+}
+
+export async function checkBackendHealth(): Promise<BackendHealthResponse> {
   const url = `${API_BASE}/api/v1/health`;
   const res = await fetch(url, { cache: "no-store" });
-  return handleResponse<{ status: string; odoo_connected?: boolean }>(res);
+  return handleResponse<BackendHealthResponse>(res);
 }

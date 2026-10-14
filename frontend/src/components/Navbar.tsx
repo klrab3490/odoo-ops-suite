@@ -1,7 +1,8 @@
 "use client";
 
-import React from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import { RefreshCw, BookOpen, Send, AlertTriangle } from "lucide-react";
+import { checkBackendHealth, BackendHealthResponse } from "@/lib/api";
 
 interface NavbarProps {
   onRefresh: () => void;
@@ -22,6 +23,37 @@ export function Navbar({
   isRetrying,
   failedCount = 0,
 }: NavbarProps) {
+  const [health, setHealth] = useState<BackendHealthResponse | null>(null);
+  const [isCheckingHealth, setIsCheckingHealth] = useState(true);
+
+  const loadHealth = useCallback(async () => {
+    try {
+      const data = await checkBackendHealth();
+      setHealth(data);
+    } catch (err: unknown) {
+      setHealth({
+        status: "offline",
+        odoo: {
+          status: "disconnected",
+          error: err instanceof Error ? err.message : String(err),
+        },
+      });
+    } finally {
+      setIsCheckingHealth(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadHealth();
+    const interval = setInterval(loadHealth, 60000);
+    return () => clearInterval(interval);
+  }, [loadHealth]);
+
+  const handleRefreshClick = () => {
+    loadHealth();
+    onRefresh();
+  };
+
   return (
     <header className="bg-slate-900 text-white shadow-md border-b border-slate-800 sticky top-0 z-30">
       <div className="w-full px-4 sm:px-6 lg:px-8 py-3.5 flex flex-wrap items-center justify-between gap-3">
@@ -33,10 +65,30 @@ export function Navbar({
           <div>
             <div className="flex items-center space-x-2">
               <h1 className="text-base font-bold leading-tight tracking-tight">Obaid Gases LLC</h1>
-              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 mr-1.5 animate-pulse"></span>
-                Odoo 18.0 Connected
-              </span>
+              
+              {/* Dynamic Live Health Badge */}
+              {isCheckingHealth && !health ? (
+                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/10 text-amber-400 border border-amber-500/20">
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-400 mr-1.5 animate-pulse"></span>
+                  Checking Odoo...
+                </span>
+              ) : health?.odoo?.status === "connected" ? (
+                <span
+                  className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 cursor-help"
+                  title={`Odoo ${health.odoo.server_version || "18.0"} connected to database "${health.odoo.database}" as user "${health.odoo.username}" (UID: ${health.odoo.authenticated_uid})`}
+                >
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 mr-1.5 animate-pulse"></span>
+                  Odoo {health.odoo.server_version?.split("-")[0] || "18.0"} Connected
+                </span>
+              ) : (
+                <span
+                  className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-rose-500/10 text-rose-400 border border-rose-500/20 cursor-help"
+                  title={health?.odoo?.error ? `Connection Error: ${health.odoo.error}` : "Odoo XML-RPC unreachable"}
+                >
+                  <span className="w-1.5 h-1.5 rounded-full bg-rose-400 mr-1.5"></span>
+                  Odoo Disconnected
+                </span>
+              )}
             </div>
             <p className="text-xs text-slate-400">Customer Credit &amp; SOA Dispatcher</p>
           </div>
@@ -77,7 +129,7 @@ export function Navbar({
           </a>
 
           <button
-            onClick={onRefresh}
+            onClick={handleRefreshClick}
             disabled={isLoading}
             className="px-3.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-500 disabled:opacity-50 text-white font-medium transition flex items-center space-x-1.5 shadow-sm"
           >
