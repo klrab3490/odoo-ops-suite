@@ -107,7 +107,13 @@ export default function DashboardPage() {
     addUnique(auditData.failed_customers || []);
     addUnique(auditData.not_sent_customers || []);
 
-    return list.sort((a, b) => b.outstanding_balance - a.outstanding_balance);
+    return list.sort((a, b) => {
+      // Prioritize unsent customers with email to top
+      const aUnsent = !a.is_delivered && Boolean(a.email) ? 1 : 0;
+      const bUnsent = !b.is_delivered && Boolean(b.email) ? 1 : 0;
+      if (aUnsent !== bUnsent) return bUnsent - aUnsent;
+      return (b.outstanding_balance || 0) - (a.outstanding_balance || 0);
+    });
   }, [auditData]);
 
   // Selection Handlers

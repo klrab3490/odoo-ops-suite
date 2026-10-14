@@ -308,6 +308,49 @@ class TestOdooAPI(unittest.TestCase):
         self.assertEqual(data["monthly_breakdown"][0]["month_label"], "August 2026")
         self.assertEqual(data["monthly_breakdown"][0]["total_pending"], 1500.0)
 
+    def test_odoo_client_thread_isolation(self):
+        import threading
+        from app.odoo.client import OdooClient
+        client = OdooClient(url="http://mock.odoo.local", db="testdb", username="admin", api_key="test")
+
+        proxies = {}
+
+        def thread_task(tid):
+            proxies[tid] = (client._object_proxy, client._common_proxy)
+
+        t1 = threading.Thread(target=thread_task, args=(1,))
+        t2 = threading.Thread(target=thread_task, args=(2,))
+        t1.start()
+        t2.start()
+        t1.join()
+        t2.join()
+
+        self.assertIn(1, proxies)
+        self.assertIn(2, proxies)
+        # Each thread gets its own distinct ServerProxy instances
+        self.assertIsNot(proxies[1][0], proxies[2][0])
+        self.assertIsNot(proxies[1][1], proxies[2][1])
+
+    def test_odoo_client_retry_on_transport_error(self):
+        import http.client
+        from app.odoo.client import OdooClient
+
+        client = OdooClient(url="http://mock.odoo.local", db="testdb", username="admin", api_key="test")
+        client._uid = 1  # Pre-authenticate
+
+        first_mock = MagicMock()
+        first_mock.execute_kw.side_effect = http.client.CannotSendRequest("Request-sent")
+
+        second_mock = MagicMock()
+        second_mock.execute_kw.return_value = [{"id": 1, "name": "Success"}]
+
+        with patch.object(client, "_create_proxy", side_effect=[first_mock, second_mock]):
+            # First proxy call fails with CannotSendRequest, resets proxies, recreates with second_mock and succeeds
+            result = client.execute_kw("res.partner", "search_read", [[]])
+            self.assertEqual(result, [{"id": 1, "name": "Success"}])
+
+
 
 if __name__ == "__main__":
     unittest.main()
+

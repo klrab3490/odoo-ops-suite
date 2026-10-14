@@ -114,20 +114,27 @@ export function StatsCards({ summary, customers, isLoading }: StatsCardsProps) {
         </div>
       </div>
 
-      {/* 4. Action Required (Pending / Missing Email) */}
+      {/* 4. Action Required (Unsent Customers) */}
       <div className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-xs flex items-center justify-between hover:shadow-md transition">
         <div>
           <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-            Pending Action
+            Unsent Statements
           </p>
-          <p className="text-2xl font-bold font-mono text-amber-700 mt-1">
-            {isLoading ? "--" : unsentCount + missingEmailCount}
-          </p>
-          <p className="text-xs text-amber-700 font-medium mt-1">
-            {isLoading ? "--" : unsentCount} unsent &bull; {isLoading ? "--" : missingEmailCount} missing email
+          <div className="flex items-baseline space-x-2 mt-1">
+            <span className="text-2xl font-bold font-mono text-amber-700">
+              {isLoading ? "--" : unsentCount}
+            </span>
+            {unsentCount > 0 && (
+              <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300">
+                Action Needed
+              </span>
+            )}
+          </div>
+          <p className="text-xs text-amber-800/80 font-medium mt-1">
+            {isLoading ? "--" : `${unsentCount} pending dispatch`} &bull; {isLoading ? "--" : `${missingEmailCount} missing email`}
           </p>
         </div>
-        <div className="w-12 h-12 bg-amber-50 rounded-2xl flex items-center justify-center text-amber-600 border border-amber-100 flex-shrink-0">
+        <div className="w-12 h-12 bg-amber-50 rounded-2xl flex items-center justify-center text-amber-600 border border-amber-200 flex-shrink-0">
           <Clock className="w-6 h-6" />
         </div>
       </div>
