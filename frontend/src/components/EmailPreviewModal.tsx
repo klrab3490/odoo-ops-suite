@@ -72,8 +72,13 @@ export function EmailPreviewModal({
                   {customer.customer_name}
                 </div>
               </div>
-              <div className="w-10 h-10 rounded-xl bg-teal-600 flex items-center justify-center font-bold text-white text-base shadow-xs">
-                OG
+              <div className="bg-white p-1 rounded-lg border border-slate-100 flex items-center justify-center">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src="/logo.png"
+                  alt="Obaid Gases LLC"
+                  className="h-9 w-auto object-contain"
+                />
               </div>
             </div>
             <hr className="border-0 border-t border-slate-200 my-3" />

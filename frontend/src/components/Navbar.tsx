@@ -58,13 +58,20 @@ export function Navbar({
     <header className="bg-slate-900 text-white shadow-md border-b border-slate-800 sticky top-0 z-30">
       <div className="w-full px-4 sm:px-6 lg:px-8 py-3.5 flex flex-wrap items-center justify-between gap-3">
         {/* Brand */}
-        <div className="flex items-center space-x-3">
-          <div className="w-10 h-10 rounded-xl bg-teal-600 flex items-center justify-center font-bold text-white text-lg shadow-sm tracking-tight border border-teal-500/30">
-            OG
+        <div className="flex items-center space-x-3.5">
+          <div className="bg-white px-3 py-1.5 rounded-xl shadow-sm border border-slate-200 flex items-center justify-center">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/logo.png"
+              alt="Obaid Gases LLC"
+              className="h-7 sm:h-8 w-auto object-contain"
+            />
           </div>
           <div>
             <div className="flex items-center space-x-2">
-              <h1 className="text-base font-bold leading-tight tracking-tight">Obaid Gases LLC</h1>
+              <span className="text-xs font-bold text-slate-300 uppercase tracking-wider">
+                SOA Dispatcher &amp; Audit
+              </span>
               
               {/* Dynamic Live Health Badge */}
               {isCheckingHealth && !health ? (
@@ -78,7 +85,7 @@ export function Navbar({
                   title={`Odoo ${health.odoo.server_version || "18.0"} connected to database "${health.odoo.database}" as user "${health.odoo.username}" (UID: ${health.odoo.authenticated_uid})`}
                 >
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 mr-1.5 animate-pulse"></span>
-                  Odoo {health.odoo.server_version?.split("-")[0] || "18.0"} Connected
+                  Odoo {health.odoo.server_version?.split("-")[0] || "18.0"} Live
                 </span>
               ) : (
                 <span
@@ -90,7 +97,7 @@ export function Navbar({
                 </span>
               )}
             </div>
-            <p className="text-xs text-slate-400">Customer Credit &amp; SOA Dispatcher</p>
+            <p className="text-[11px] text-slate-400">Customer Credit &amp; Chatter Statement Delivery</p>
           </div>
         </div>
 
