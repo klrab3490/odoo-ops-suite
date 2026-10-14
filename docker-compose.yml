@@ -28,10 +28,10 @@ services:
     container_name: odoo_ui
     restart: unless-stopped
     ports:
-      - "${UI_PORT:-3004}:3004"
+      - "${UI_PORT:-3004}:3000"
     environment:
-      - PORT=3004
-      - BACKEND_URL=http://odoo_api:${PORT:-9000}
-      - NEXT_PUBLIC_API_URL=http://odoo_api:${PORT:-9000}
+      - PORT=3000
+      - BACKEND_URL=http://api:${PORT:-9000}
+      - NEXT_PUBLIC_API_URL=http://localhost:${PORT:-9000}
     depends_on:
       - api
