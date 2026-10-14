@@ -505,7 +505,7 @@ export default function DashboardPage() {
                 </span>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
                 {(auditData?.delivered_customers || []).map((c) => {
                   const emails = parseEmailList(c.email);
                   return (
@@ -599,7 +599,7 @@ export default function DashboardPage() {
                   </span>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
                   {(auditData?.not_sent_customers || []).map((c) => {
                     const emails = parseEmailList(c.email);
                     return (

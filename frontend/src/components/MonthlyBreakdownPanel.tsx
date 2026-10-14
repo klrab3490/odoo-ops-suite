@@ -169,7 +169,7 @@ export function MonthlyBreakdownPanel({
           <span className="text-[11px] text-slate-400">Click any card to load breakdown</span>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-2.5 max-h-80 overflow-y-auto p-1.5 border border-slate-100 rounded-2xl bg-slate-50/50">
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2.5 max-h-80 overflow-y-auto p-1.5 border border-slate-100 rounded-2xl bg-slate-50/50">
           {filteredCompanyList.map((c) => {
             const isSelected = selectedCustomerId === c.outstanding_id;
             const isOverdue = (c.overdue_amount || 0) > 0;
@@ -282,7 +282,7 @@ export function MonthlyBreakdownPanel({
               <Calendar className="w-3.5 h-3.5 text-indigo-600" />
               <span>Month-by-Month Dues Breakdown ({detail.monthly_breakdown.length} months with open dues)</span>
             </h4>
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-6 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
               {detail.monthly_breakdown.map((m) => {
                 const isOverdue = m.overdue_pending > 0;
                 return (
