@@ -67,9 +67,11 @@ class EmailTrackerService:
             ("res_id", "in", res_ids),
             ("subject", "ilike", "Outstanding"),
         ]
-        if target_date and target_date != "all":
-            msg_domain.append(("date", ">=", f"{target_date} 00:00:00"))
-            msg_domain.append(("date", "<=", f"{target_date} 23:59:59"))
+        if isinstance(target_date, str) and target_date.strip() and target_date.lower() not in ("all", "none", "null", "undefined"):
+            clean_date = target_date.strip()
+            if len(clean_date) == 10 and clean_date[4] == "-" and clean_date[7] == "-":
+                msg_domain.append(("date", ">=", f"{clean_date} 00:00:00"))
+                msg_domain.append(("date", "<=", f"{clean_date} 23:59:59"))
 
         msgs = self.odoo.search_read(
             "mail.message",

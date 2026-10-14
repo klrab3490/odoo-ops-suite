@@ -6,17 +6,32 @@ services:
     container_name: odoo_soa_server
     restart: unless-stopped
     ports:
-      - "${PORT:-8000}:${PORT:-8000}"
+      - "${PORT:-9000}:${PORT:-9000}"
     env_file:
       - .env
     environment:
       - PYTHONUNBUFFERED=1
-      - PORT=${PORT:-8000}
+      - PORT=${PORT:-9000}
     volumes:
       - ./app:/app/app
     healthcheck:
-      test: ["CMD", "python3", "-c", "import urllib.request, os; port = os.environ.get('PORT', '8000'); urllib.request.urlopen(f'http://localhost:{port}/api/v1/health')"]
+      test: ["CMD", "python3", "-c", "import urllib.request, os; port = os.environ.get('PORT', '9000'); urllib.request.urlopen(f'http://localhost:{port}/api/v1/health')"]
       interval: 30s
       timeout: 5s
       retries: 3
       start_period: 10s
+
+  ui:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: odoo_soa_ui
+    restart: unless-stopped
+    ports:
+      - "${UI_PORT:-3004}:3004"
+    environment:
+      - PORT=3004
+      - BACKEND_URL=http://api:${PORT:-9000}
+      - NEXT_PUBLIC_API_URL=http://api:${PORT:-9000}
+    depends_on:
+      - api

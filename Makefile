@@ -2,7 +2,11 @@
 # Makefile - Odoo Outstanding Statement (SOA) & Email Delivery API
 # ==============================================================================
 
-PORT ?= 8000
+-include .env
+export
+
+PORT ?= 9000
+UI_PORT ?= 3004
 HOST ?= 0.0.0.0
 
 PYTHON ?= .venv/bin/python3
@@ -55,6 +59,26 @@ dev: ## Start development server with live reload (make dev PORT=9000)
 test: ## Run unit test suite
 	@echo "Running unit tests..."
 	@$(PYTHON) -m unittest discover tests
+
+# ------------------------------------------------------------------------------
+# Frontend (Next.js) Commands
+# ------------------------------------------------------------------------------
+
+frontend-install: ## Install frontend npm dependencies
+	@echo "Installing frontend dependencies..."
+	@cd frontend && npm install
+
+frontend-dev: ## Run Next.js frontend in development mode on port 3004
+	@echo "Starting Next.js frontend on http://localhost:$(UI_PORT)..."
+	@cd frontend && npm run dev
+
+frontend-build: ## Build Next.js production bundle
+	@echo "Building Next.js frontend..."
+	@cd frontend && npm run build
+
+frontend-start: ## Start built Next.js production server on port 3004
+	@echo "Starting production Next.js frontend on http://localhost:$(UI_PORT)..."
+	@cd frontend && npm run start
 
 # ------------------------------------------------------------------------------
 # Odoo Email Delivery Verification & Actions

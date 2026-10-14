@@ -76,10 +76,25 @@ You can commit your code at any time with the pre-configured author (`abrahul02@
 make commit MSG="feat: updated email templates"
 ```
 
-The server will be available at:
-- **API Base:** `http://localhost:8000`
+The application will be available at:
+- **Next.js Modern Web Dashboard UI:** `http://localhost:3004`
+- **FastAPI Server Base:** `http://localhost:8000`
 - **Interactive Swagger UI:** `http://localhost:8000/docs`
 - **ReDoc Documentation:** `http://localhost:8000/redoc`
+
+### 5. Run the Next.js UI
+
+```bash
+# Install frontend packages (first time)
+make frontend-install
+
+# Start Next.js dev server on http://localhost:3004
+make frontend-dev
+
+# Build for production
+make frontend-build
+make frontend-start
+```
 
 ---
 

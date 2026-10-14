@@ -10,24 +10,19 @@ router = APIRouter(prefix="/emails", tags=["Outstanding SOA Email Delivery & Aud
 
 @router.get("/audit-outstanding", summary="Audit Delivery for All 58 Outstanding Customers")
 def audit_outstanding_customers(
-    min_balance: float = Query(0.01, description="Minimum outstanding balance filter in AED"),
-    date: Optional[str] = Query(None, description="Filter by date (YYYY-MM-DD). Default is all dates."),
+    min_balance: float = Query(default=0.01, description="Minimum outstanding balance filter in AED"),
+    date: Optional[str] = Query(default=None, description="Filter by date (YYYY-MM-DD). Default is all dates."),
 ):
     """
     **Primary Verification Endpoint for Obaid Gases LLC:**
     Audits all 58 customers from the 'Outstanding' screen (`partner.outstanding`).
-    
-    Returns:
-    - `all_emails_sent`: True if 100% of outstanding customers received their statement email.
-    - `summary`: Total customers (58), delivered count, failed count, and unsent count.
-    - `delivered_customers`: List of customers who successfully received their statement.
-    - `failed_customers`: Any emails that bounced or encountered an exception.
-    - `not_sent_customers`: Customers who have not been sent an email yet or are missing an email address.
     """
+    clean_date = date if isinstance(date, str) and date.strip() and date.lower() not in ("none", "null", "all", "undefined") else None
     try:
+        balance_val = float(min_balance) if isinstance(min_balance, (int, float)) else 0.01
         return email_tracker_service.audit_partner_outstanding_emails(
-            min_balance=min_balance,
-            target_date=date,
+            min_balance=balance_val,
+            target_date=clean_date,
         )
     except Exception as e:
         logger.error(f"Error auditing outstanding customers: {e}")
