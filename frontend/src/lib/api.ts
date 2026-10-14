@@ -1,6 +1,6 @@
 import { AuditResponse, CustomerDetailResponse } from "@/types/odoo";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "";
+const API_BASE = "";
 
 async function handleResponse<T>(res: Response): Promise<T> {
   if (!res.ok) {

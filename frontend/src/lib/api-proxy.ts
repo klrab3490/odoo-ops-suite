@@ -15,10 +15,26 @@ try {
   // fallback default
 }
 
-const BACKEND_BASE =
-  process.env.BACKEND_URL ||
-  process.env.NEXT_PUBLIC_BACKEND_URL ||
-  `http://127.0.0.1:${process.env.BACKEND_PORT || detectedPort}`;
+export function getBackendBase(): string {
+  if (process.env.BACKEND_URL) {
+    return process.env.BACKEND_URL;
+  }
+  if (process.env.NEXT_PUBLIC_BACKEND_URL) {
+    return process.env.NEXT_PUBLIC_BACKEND_URL;
+  }
+  let detectedPort = "9000";
+  try {
+    const rootEnvPath = path.resolve(process.cwd(), "../.env");
+    if (fs.existsSync(rootEnvPath)) {
+      const content = fs.readFileSync(rootEnvPath, "utf-8");
+      const match = content.match(/^PORT\s*=\s*(\d+)/m);
+      if (match) detectedPort = match[1];
+    }
+  } catch {
+    // fallback default
+  }
+  return `http://127.0.0.1:${process.env.BACKEND_PORT || detectedPort}`;
+}
 
 const API_PREFIX = "/api";
 
@@ -44,11 +60,12 @@ export interface ProxyResult {
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 function buildBackendUrl(path: string, queryParams?: Record<string, string | string[] | undefined>): string {
+  const backendBase = getBackendBase();
   // Ensure path starts with /
   const cleanPath = path.startsWith("/") ? path : `/${path}`;
   // Avoid double /api if path already has /api
   const prefix = cleanPath.startsWith("/api") ? "" : API_PREFIX;
-  const url = new URL(`${BACKEND_BASE}${prefix}${cleanPath}`);
+  const url = new URL(`${backendBase}${prefix}${cleanPath}`);
 
   if (queryParams) {
     for (const [key, value] of Object.entries(queryParams)) {
