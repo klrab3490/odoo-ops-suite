@@ -81,6 +81,7 @@ The application will be available at:
 - **FastAPI Server Base:** `http://localhost:8000`
 - **Interactive Swagger UI:** `http://localhost:8000/docs`
 - **ReDoc Documentation:** `http://localhost:8000/redoc`
+- **Full Integration Guide:** [API_DOCUMENTATION.md](file:///Users/rahul/Desktop/Projects/Personal/Odoo/API_DOCUMENTATION.md) (Endpoints, schemas, TypeScript client & Next.js proxy snippets)
 
 ### 5. Run the Next.js UI
 

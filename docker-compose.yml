@@ -3,7 +3,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: odoo_soa_server
+    container_name: odoo_api
     restart: unless-stopped
     ports:
       - "${PORT:-9000}:${PORT:-9000}"
@@ -25,13 +25,13 @@ services:
     build:
       context: ./frontend
       dockerfile: Dockerfile
-    container_name: odoo_soa_ui
+    container_name: odoo_ui
     restart: unless-stopped
     ports:
       - "${UI_PORT:-3004}:3004"
     environment:
       - PORT=3004
-      - BACKEND_URL=http://api:${PORT:-9000}
-      - NEXT_PUBLIC_API_URL=http://api:${PORT:-9000}
+      - BACKEND_URL=http://odoo_api:${PORT:-9000}
+      - NEXT_PUBLIC_API_URL=http://odoo_api:${PORT:-9000}
     depends_on:
       - api
