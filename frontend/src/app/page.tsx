@@ -25,7 +25,11 @@ import {
   AlertTriangle,
   MessageSquareQuote,
   Sparkles,
+  Mail,
+  CheckCircle2,
+  AlertCircle,
 } from "lucide-react";
+import { parseEmailList } from "@/lib/email-utils";
 
 export default function DashboardPage() {
   // Main Data States
@@ -484,83 +488,174 @@ export default function DashboardPage() {
               </div>
             </div>
 
-            {/* Delivered List */}
+            {/* Delivered Cards Grid */}
             <div className="space-y-3">
-              <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider">
-                Delivered Customers ({auditData?.delivered_customers.length || 0})
-              </h4>
-              <div className="overflow-x-auto border border-slate-200 rounded-xl">
-                <table className="min-w-full divide-y divide-slate-200 text-xs">
-                  <thead className="bg-slate-50 font-semibold text-slate-700">
-                    <tr>
-                      <th className="py-2.5 px-3 text-left">Company Name</th>
-                      <th className="py-2.5 px-3 text-left">Email Address</th>
-                      <th className="py-2.5 px-3 text-right">Balance Due</th>
-                      <th className="py-2.5 px-3 text-center">Last Message</th>
-                      <th className="py-2.5 px-3 text-center">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 bg-white">
-                    {(auditData?.delivered_customers || []).map((c) => (
-                      <tr key={c.outstanding_id} className="hover:bg-slate-50/80 transition">
-                        <td className="py-2 px-3 font-semibold text-slate-900">{c.customer_name}</td>
-                        <td className="py-2 px-3 font-mono text-slate-600">{c.email}</td>
-                        <td className="py-2 px-3 text-right font-mono font-bold text-slate-900">
-                          AED {c.outstanding_balance.toLocaleString("en-US", { minimumFractionDigits: 2 })}
-                        </td>
-                        <td className="py-2 px-3 text-center text-slate-500 font-mono text-[11px]">
-                          {c.last_message_date || "Logged"}
-                        </td>
-                        <td className="py-2 px-3 text-center">
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-100 text-emerald-800 border border-emerald-300">
-                            Sent
+              <div className="flex items-center justify-between">
+                <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider">
+                  Delivered Customers ({auditData?.delivered_customers.length || 0})
+                </h4>
+                <span className="text-[11px] text-emerald-700 font-semibold bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200">
+                  Verified in Odoo chatter
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                {(auditData?.delivered_customers || []).map((c) => {
+                  const emails = parseEmailList(c.email);
+                  return (
+                    <div
+                      key={c.outstanding_id}
+                      className="bg-white rounded-2xl border border-slate-200 p-4.5 shadow-2xs hover:shadow-md transition flex flex-col justify-between"
+                    >
+                      <div>
+                        {/* Card Header */}
+                        <div className="flex items-start justify-between gap-2 mb-2.5">
+                          <div>
+                            <h5 className="font-bold text-slate-900 text-sm leading-snug">
+                              {c.customer_name}
+                            </h5>
+                            <span className="text-[10px] text-slate-400 font-mono">
+                              Account #{c.outstanding_id} &bull; Partner #{c.partner_id}
+                            </span>
+                          </div>
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 flex-shrink-0 flex items-center space-x-1">
+                            <CheckCircle2 className="w-3 h-3" />
+                            <span>Delivered</span>
                           </span>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                        </div>
+
+                        {/* Balance & Last Message */}
+                        <div className="flex items-center justify-between p-2.5 bg-slate-50 rounded-xl border border-slate-100 text-xs mb-3">
+                          <div>
+                            <span className="text-[10px] font-semibold text-slate-500 uppercase">
+                              Balance
+                            </span>
+                            <div className="font-bold font-mono text-slate-900">
+                              AED {c.outstanding_balance.toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                            </div>
+                          </div>
+                          <div className="text-right">
+                            <span className="text-[10px] font-semibold text-slate-500 uppercase">
+                              Last Sent
+                            </span>
+                            <div className="font-mono text-slate-600 text-[11px]">
+                              {c.last_message_date ? c.last_message_date.split(" ")[0] : "Verified"}
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Emails Listed 1 After the Other with ; */}
+                        <div className="space-y-1">
+                          <span className="text-[11px] font-semibold text-slate-600 flex items-center space-x-1">
+                            <Mail className="w-3 h-3 text-slate-400" />
+                            <span>Recipients ({emails.length}):</span>
+                          </span>
+                          <div className="p-2.5 bg-slate-50/80 rounded-xl border border-slate-200/80 font-mono text-xs text-slate-800 space-y-1 max-h-32 overflow-y-auto">
+                            {emails.map((em, idx) => (
+                              <div key={idx} className="break-all font-medium text-slate-800">
+                                {em}<span className="text-teal-600 font-bold ml-0.5">;</span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Card Actions */}
+                      <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
+                        <button
+                          onClick={() => setInvoicesCustomerId(c.outstanding_id)}
+                          className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium text-[11px] transition"
+                        >
+                          Invoices
+                        </button>
+                        <button
+                          onClick={() => setPreviewCustomerId(c.outstanding_id)}
+                          className="px-3 py-1 rounded-lg bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 font-semibold text-[11px] transition"
+                        >
+                          Preview SOA
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </div>
 
-            {/* Unsent or Failed List */}
+            {/* Unsent Cards Grid */}
             {(auditData?.not_sent_customers || []).length > 0 && (
-              <div className="space-y-3 pt-4">
-                <h4 className="text-xs font-bold text-amber-800 uppercase tracking-wider">
-                  Unsent Customers ({auditData?.not_sent_customers.length || 0})
-                </h4>
-                <div className="overflow-x-auto border border-amber-200 rounded-xl">
-                  <table className="min-w-full divide-y divide-amber-200 text-xs">
-                    <thead className="bg-amber-50 font-semibold text-amber-900">
-                      <tr>
-                        <th className="py-2.5 px-3 text-left">Company Name</th>
-                        <th className="py-2.5 px-3 text-left">Email Address</th>
-                        <th className="py-2.5 px-3 text-right">Balance Due</th>
-                        <th className="py-2.5 px-3 text-center">Action</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-amber-100 bg-white">
-                      {(auditData?.not_sent_customers || []).map((c) => (
-                        <tr key={c.outstanding_id} className="hover:bg-amber-50/40 transition">
-                          <td className="py-2 px-3 font-semibold text-slate-900">{c.customer_name}</td>
-                          <td className="py-2 px-3 font-mono text-slate-600">
-                            {c.email || <span className="text-rose-600 italic">Missing in Odoo</span>}
-                          </td>
-                          <td className="py-2 px-3 text-right font-mono font-bold text-slate-900">
-                            AED {c.outstanding_balance.toLocaleString("en-US", { minimumFractionDigits: 2 })}
-                          </td>
-                          <td className="py-2 px-3 text-center">
-                            <button
-                              onClick={() => handleSelectForSOA(c.outstanding_id)}
-                              className="px-2.5 py-1 rounded-lg bg-teal-600 text-white font-medium text-[11px] hover:bg-teal-500 transition"
-                            >
-                              Dispatch Now
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+              <div className="space-y-3 pt-4 border-t border-slate-200">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-xs font-bold text-amber-800 uppercase tracking-wider">
+                    Unsent Customers ({auditData?.not_sent_customers.length || 0})
+                  </h4>
+                  <span className="text-[11px] text-amber-800 font-semibold bg-amber-50 px-2.5 py-0.5 rounded-full border border-amber-200">
+                    Action Required
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {(auditData?.not_sent_customers || []).map((c) => {
+                    const emails = parseEmailList(c.email);
+                    return (
+                      <div
+                        key={c.outstanding_id}
+                        className="bg-amber-50/20 rounded-2xl border border-amber-200 p-4.5 shadow-2xs flex flex-col justify-between"
+                      >
+                        <div>
+                          <div className="flex items-start justify-between gap-2 mb-2">
+                            <div>
+                              <h5 className="font-bold text-slate-900 text-sm">{c.customer_name}</h5>
+                              <span className="text-[10px] text-slate-400 font-mono">
+                                Account #{c.outstanding_id}
+                              </span>
+                            </div>
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-100 text-amber-800 border border-amber-300">
+                              Unsent
+                            </span>
+                          </div>
+
+                          <div className="p-2.5 bg-white rounded-xl border border-amber-100 text-xs mb-3">
+                            <span className="text-[10px] font-semibold text-slate-500 uppercase">
+                              Balance Due
+                            </span>
+                            <div className="font-bold font-mono text-slate-900">
+                              AED {c.outstanding_balance.toLocaleString("en-US", { minimumFractionDigits: 2 })}
+                            </div>
+                          </div>
+
+                          <div className="space-y-1">
+                            <span className="text-[11px] font-semibold text-slate-600">
+                              Email Recipients:
+                            </span>
+                            {emails.length === 0 ? (
+                              <div className="p-2 rounded-xl bg-rose-50 text-rose-700 text-xs flex items-center space-x-1.5 border border-rose-200">
+                                <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" />
+                                <span>Missing in Odoo</span>
+                              </div>
+                            ) : (
+                              <div className="p-2.5 bg-white rounded-xl border border-amber-200 font-mono text-xs space-y-1 max-h-32 overflow-y-auto">
+                                {emails.map((em, idx) => (
+                                  <div key={idx} className="break-all font-medium text-slate-800">
+                                    {em}<span className="text-teal-600 font-bold ml-0.5">;</span>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="mt-4 pt-3 border-t border-amber-100 flex items-center justify-between">
+                          <button
+                            onClick={() => handleSelectForSOA(c.outstanding_id)}
+                            className="w-full py-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white font-semibold text-xs shadow-2xs transition flex items-center justify-center space-x-1.5"
+                          >
+                            <Send className="w-3.5 h-3.5" />
+                            <span>Select &amp; Dispatch Now</span>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             )}
