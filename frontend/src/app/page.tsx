@@ -70,11 +70,14 @@ export default function DashboardPage() {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
+  // Statement Cycle / Audit Period ('this_month' | 'today' | 'all')
+  const [period, setPeriod] = useState<string>("this_month");
+
   // Load Audit Data
   const loadData = useCallback(async () => {
     setIsLoading(true);
     try {
-      const data = await fetchAuditData();
+      const data = await fetchAuditData(0.01, undefined, period);
       setAuditData(data);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -82,7 +85,7 @@ export default function DashboardPage() {
     } finally {
       setIsLoading(false);
     }
-  }, [addToast]);
+  }, [period, addToast]);
 
   useEffect(() => {
     loadData();
@@ -257,11 +260,11 @@ export default function DashboardPage() {
         />
 
         {/* Tab Navigation & Mode Switcher */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 pb-2">
-          <div className="flex items-center space-x-1 p-1 bg-slate-200/70 rounded-xl">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-200 pb-2">
+          <div className="flex items-center space-x-1 p-1 bg-slate-200/70 rounded-xl overflow-x-auto">
             <button
               onClick={() => setActiveTab("dispatcher")}
-              className={`flex items-center space-x-2 px-4 py-2 rounded-lg text-xs font-bold transition ${
+              className={`flex items-center space-x-2 px-4 py-2 rounded-lg text-xs font-bold transition whitespace-nowrap ${
                 activeTab === "dispatcher"
                   ? "bg-white text-slate-900 shadow-xs"
                   : "text-slate-600 hover:text-slate-900"
@@ -276,7 +279,7 @@ export default function DashboardPage() {
 
             <button
               onClick={() => setActiveTab("monthly")}
-              className={`flex items-center space-x-2 px-4 py-2 rounded-lg text-xs font-bold transition ${
+              className={`flex items-center space-x-2 px-4 py-2 rounded-lg text-xs font-bold transition whitespace-nowrap ${
                 activeTab === "monthly"
                   ? "bg-white text-slate-900 shadow-xs"
                   : "text-slate-600 hover:text-slate-900"
@@ -288,7 +291,7 @@ export default function DashboardPage() {
 
             <button
               onClick={() => setActiveTab("audit")}
-              className={`flex items-center space-x-2 px-4 py-2 rounded-lg text-xs font-bold transition ${
+              className={`flex items-center space-x-2 px-4 py-2 rounded-lg text-xs font-bold transition whitespace-nowrap ${
                 activeTab === "audit"
                   ? "bg-white text-slate-900 shadow-xs"
                   : "text-slate-600 hover:text-slate-900"
@@ -304,9 +307,53 @@ export default function DashboardPage() {
             </button>
           </div>
 
-          <div className="text-xs text-slate-500 font-medium flex items-center space-x-2">
-            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-            <span>Live XML-RPC Sync with Odoo 18.0</span>
+          {/* Statement Cycle Selector & Live Indicator */}
+          <div className="flex items-center flex-wrap gap-3">
+            <div className="flex items-center space-x-2">
+              <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">
+                Statement Cycle:
+              </span>
+              <div className="flex items-center bg-slate-200/80 p-0.5 rounded-xl border border-slate-300/80 text-xs font-semibold">
+                <button
+                  type="button"
+                  onClick={() => setPeriod("this_month")}
+                  className={`px-3 py-1.5 rounded-lg transition ${
+                    period === "this_month"
+                      ? "bg-white text-teal-800 shadow-2xs font-bold"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  This Month (Oct 2026)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPeriod("today")}
+                  className={`px-2.5 py-1.5 rounded-lg transition ${
+                    period === "today"
+                      ? "bg-white text-teal-800 shadow-2xs font-bold"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  Today
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPeriod("all")}
+                  className={`px-2.5 py-1.5 rounded-lg transition ${
+                    period === "all"
+                      ? "bg-white text-teal-800 shadow-2xs font-bold"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  All-Time History
+                </button>
+              </div>
+            </div>
+
+            <div className="text-xs text-slate-500 font-medium hidden sm:flex items-center space-x-1.5 pl-2 border-l border-slate-200">
+              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+              <span>Live Odoo 18.0</span>
+            </div>
           </div>
         </div>
 
@@ -406,6 +453,7 @@ export default function DashboardPage() {
               customers={allCustomers}
               isLoading={isLoading}
               selectedIds={selectedIds}
+              periodLabel={auditData?.period_label}
               onToggleCustomer={handleToggleCustomer}
               onSelectAllFiltered={handleSelectAllFiltered}
               onClearSelection={handleClearSelection}

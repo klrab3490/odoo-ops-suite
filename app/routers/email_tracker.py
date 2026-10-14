@@ -8,21 +8,27 @@ logger = logging.getLogger("api.email_tracker")
 router = APIRouter(prefix="/emails", tags=["Outstanding SOA Email Delivery & Audits"])
 
 
-@router.get("/audit-outstanding", summary="Audit Delivery for All 58 Outstanding Customers")
+@router.get("/audit-outstanding", summary="Audit Delivery for All Outstanding Customers")
 def audit_outstanding_customers(
     min_balance: float = Query(default=0.01, description="Minimum outstanding balance filter in AED"),
-    date: Optional[str] = Query(default=None, description="Filter by date (YYYY-MM-DD). Default is all dates."),
+    period: Optional[str] = Query(default="this_month", description="Statement audit period: 'this_month', 'today', 'all', or YYYY-MM"),
+    date: Optional[str] = Query(default=None, description="Filter by date (YYYY-MM-DD). If provided, overrides period."),
 ):
     """
     **Primary Verification Endpoint for Obaid Gases LLC:**
-    Audits all 58 customers from the 'Outstanding' screen (`partner.outstanding`).
+    Audits customers from the 'Outstanding' screen (`partner.outstanding`).
+    Defaults to the current month's statement delivery cycle.
     """
-    clean_date = date if isinstance(date, str) and date.strip() and date.lower() not in ("none", "null", "all", "undefined") else None
+    target = (
+        date.strip()
+        if isinstance(date, str) and date.strip() and date.lower() not in ("none", "null", "undefined")
+        else (period.strip() if isinstance(period, str) and period.strip() else "this_month")
+    )
     try:
         balance_val = float(min_balance) if isinstance(min_balance, (int, float)) else 0.01
         return email_tracker_service.audit_partner_outstanding_emails(
             min_balance=balance_val,
-            target_date=clean_date,
+            target_date=target,
         )
     except Exception as e:
         logger.error(f"Error auditing outstanding customers: {e}")

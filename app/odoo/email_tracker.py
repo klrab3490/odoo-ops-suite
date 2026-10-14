@@ -67,18 +67,31 @@ class EmailTrackerService:
             ("res_id", "in", res_ids),
             ("subject", "ilike", "Outstanding"),
         ]
-        if isinstance(target_date, str) and target_date.strip() and target_date.lower() not in ("all", "none", "null", "undefined"):
-            clean_date = target_date.strip()
-            if len(clean_date) == 10 and clean_date[4] == "-" and clean_date[7] == "-":
-                msg_domain.append(("date", ">=", f"{clean_date} 00:00:00"))
-                msg_domain.append(("date", "<=", f"{clean_date} 23:59:59"))
+        # Determine statement cycle / audit period (defaults to 'this_month')
+        now = datetime.now()
+        current_month_prefix = now.strftime("%Y-%m")
+        current_month_start = f"{current_month_prefix}-01 00:00:00"
+        today_prefix = now.strftime("%Y-%m-%d")
 
+        period = "this_month"
+        if isinstance(target_date, str) and target_date.strip():
+            clean = target_date.strip().lower()
+            if clean in ("all", "all_time", "history"):
+                period = "all"
+            elif clean in ("today",):
+                period = "today"
+            elif clean in ("this_month", "month", "current_month"):
+                period = "this_month"
+            elif len(clean) in (7, 10) and clean[4] == "-":
+                period = clean
+
+        # Query messages for all outstanding customers
         msgs = self.odoo.search_read(
             "mail.message",
             domain=msg_domain,
             fields=["id", "res_id", "subject", "date", "notification_ids"],
             order="date desc",
-            limit=1000,
+            limit=2000,
         )
 
         msgs_by_res: Dict[int, List[Dict[str, Any]]] = {}
@@ -105,6 +118,18 @@ class EmailTrackerService:
         for r in recs:
             rid = r["id"]
             cust_msgs = msgs_by_res.get(rid, [])
+            latest_ever = cust_msgs[0] if cust_msgs else None
+
+            # Filter messages belonging to the active statement period
+            if period == "this_month":
+                period_msgs = [m for m in cust_msgs if (m.get("date") or "") >= current_month_start]
+            elif period == "today":
+                period_msgs = [m for m in cust_msgs if (m.get("date") or "").startswith(today_prefix)]
+            elif period == "all":
+                period_msgs = cust_msgs
+            else:
+                # Specific date YYYY-MM-DD or month YYYY-MM
+                period_msgs = [m for m in cust_msgs if (m.get("date") or "").startswith(period)]
 
             original_amt = float(r.get("original_amount") or 0.0)
             outstanding_amt = float(r.get("outstanding_amount") or 0.0)
@@ -112,7 +137,15 @@ class EmailTrackerService:
             due_amt = float(r.get("due_amount") or 0.0)
             inv_count = len(r.get("outstanding_lines") or [])
 
-            if not cust_msgs:
+            if not period_msgs:
+                # Not sent in the audited statement period!
+                reason = "Never sent yet"
+                if not r["email"]:
+                    reason = "Missing email address in Odoo"
+                elif latest_ever:
+                    last_d = latest_ever["date"].split(" ")[0] if latest_ever.get("date") else "earlier"
+                    reason = f"Not sent this month (Last sent: {last_d})"
+
                 not_sent_list.append({
                     "outstanding_id": rid,
                     "partner_id": r["partner_id"][0] if r.get("partner_id") else None,
@@ -123,10 +156,15 @@ class EmailTrackerService:
                     "overdue_amount": round(overdue_amt, 2),
                     "due_amount": round(due_amt, 2),
                     "invoices_count": inv_count,
-                    "reason": "Missing email address in Odoo" if not r["email"] else "Never sent yet",
+                    "is_delivered": False,
+                    "status": "unsent",
+                    "last_email_date": latest_ever["date"] if latest_ever else None,
+                    "last_message_date": latest_ever["date"] if latest_ever else None,
+                    "last_message_subject": latest_ever["subject"] if latest_ever else None,
+                    "reason": reason,
                 })
             else:
-                latest = cust_msgs[0]
+                latest = period_msgs[0]
                 nids = latest.get("notification_ids") or []
                 statuses = [notifs[nid]["notification_status"] for nid in nids if nid in notifs]
                 fail_reasons = [notifs[nid]["failure_reason"] for nid in nids if notifs.get(nid, {}).get("failure_reason")]
@@ -144,9 +182,12 @@ class EmailTrackerService:
                     "overdue_amount": round(overdue_amt, 2),
                     "due_amount": round(due_amt, 2),
                     "invoices_count": inv_count,
+                    "is_delivered": not is_failed,
                     "last_email_date": latest["date"],
+                    "last_message_date": latest["date"],
                     "subject": latest["subject"],
-                    "status": status_label,
+                    "last_message_subject": latest["subject"],
+                    "status": "failed" if is_failed else "delivered",
                     "failure_reason": fail_reasons[0] if fail_reasons else None,
                 }
 
@@ -157,9 +198,21 @@ class EmailTrackerService:
 
         all_sent = (len(failed_list) == 0 and len(not_sent_list) == 0)
 
+        period_desc = (
+            f"This Month ({now.strftime('%B %Y')})"
+            if period == "this_month"
+            else f"Today ({today_prefix})"
+            if period == "today"
+            else "All-Time History"
+            if period == "all"
+            else f"Period ({period})"
+        )
+
         return {
             "check_timestamp": datetime.now().isoformat(),
-            "target_date": target_date or "all",
+            "target_date": period,
+            "period": period,
+            "period_label": period_desc,
             "all_emails_sent": all_sent,
             "summary": {
                 "total_outstanding_customers": total_customers,
@@ -169,9 +222,9 @@ class EmailTrackerService:
                 "delivery_rate_percentage": round((len(delivered_list) / total_customers * 100), 1) if total_customers > 0 else 0.0,
             },
             "status_verdict": (
-                "ALL SENT: Every outstanding customer was successfully emailed."
+                f"ALL SENT: Every outstanding customer was emailed for {period_desc}."
                 if all_sent
-                else f"PENDING ATTENTION: {len(delivered_list)}/{total_customers} customers emailed. {len(not_sent_list)} not sent yet, {len(failed_list)} failed."
+                else f"CYCLE STATUS ({period_desc}): {len(delivered_list)}/{total_customers} delivered, {len(not_sent_list)} unsent, {len(failed_list)} failed."
             ),
             "delivered_customers": delivered_list,
             "failed_customers": failed_list,

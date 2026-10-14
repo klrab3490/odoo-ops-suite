@@ -108,8 +108,22 @@ export function CustomerCard({
           </div>
         </div>
 
+        {/* Audit Cycle Reason / Last Sent Indicator */}
+        {customer.reason && !customer.is_delivered && (
+          <div className="mt-2.5 px-2.5 py-1 rounded-lg bg-amber-50/90 border border-amber-200 text-[11px] text-amber-900 flex items-center space-x-1.5">
+            <Clock className="w-3 h-3 text-amber-600 flex-shrink-0" />
+            <span className="font-medium truncate">{customer.reason}</span>
+          </div>
+        )}
+        {customer.is_delivered && customer.last_email_date && (
+          <div className="mt-2.5 px-2.5 py-1 rounded-lg bg-emerald-50/90 border border-emerald-200 text-[11px] text-emerald-800 flex items-center space-x-1.5">
+            <CheckCircle2 className="w-3 h-3 text-emerald-600 flex-shrink-0" />
+            <span className="font-medium truncate">Sent: {customer.last_email_date.split(" ")[0]}</span>
+          </div>
+        )}
+
         {/* Financial Metrics Strip */}
-        <div className="grid grid-cols-2 gap-2 mt-4 p-3 bg-slate-50/80 rounded-xl border border-slate-100">
+        <div className="grid grid-cols-2 gap-2 mt-3 p-3 bg-slate-50/80 rounded-xl border border-slate-100">
           <div>
             <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
               Total to Pay Us
@@ -206,7 +220,11 @@ export function CustomerCard({
             className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-teal-50 hover:text-teal-700 hover:border-teal-300 border border-slate-200 font-medium text-[11px] transition flex items-center space-x-1"
           >
             <FileText className="w-3 h-3 text-slate-500" />
-            <span>{customer.invoice_count > 0 ? `${customer.invoice_count} Invoices` : "Invoices"}</span>
+            <span>
+              {(customer.invoice_count ?? customer.invoices_count ?? 0) > 0
+                ? `${customer.invoice_count ?? customer.invoices_count} Invoices`
+                : "Invoices"}
+            </span>
           </button>
 
           <button

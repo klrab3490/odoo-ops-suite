@@ -23,6 +23,7 @@ interface CustomerTableProps {
   customers: CustomerAuditItem[];
   isLoading: boolean;
   selectedIds: Set<number>;
+  periodLabel?: string;
   onToggleCustomer: (id: number) => void;
   onSelectAllFiltered: (filteredIds: number[]) => void;
   onClearSelection: () => void;
@@ -38,6 +39,7 @@ export function CustomerTable({
   customers,
   isLoading,
   selectedIds,
+  periodLabel,
   onToggleCustomer,
   onSelectAllFiltered,
   onClearSelection,
@@ -361,7 +363,7 @@ export function CustomerTable({
                       </span>
                     </h3>
                     <p className="text-[11px] text-amber-700 mt-0.5">
-                      Accounts with open balances that have not received their statement yet.
+                      Accounts with open balances that have not received an SOA for {periodLabel || "this month"}.
                     </p>
                   </div>
                 </div>
@@ -534,17 +536,31 @@ export function CustomerTable({
                     </td>
                     <td className="py-3 px-3 text-center">
                       {c.is_delivered ? (
-                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-100 text-emerald-800 border border-emerald-300">
-                          Delivered
-                        </span>
+                        <div className="flex flex-col items-center">
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-100 text-emerald-800 border border-emerald-300">
+                            Delivered
+                          </span>
+                          {c.last_email_date && (
+                            <span className="text-[10px] text-emerald-700 font-mono mt-0.5">
+                              {c.last_email_date.split(" ")[0]}
+                            </span>
+                          )}
+                        </div>
                       ) : emails.length === 0 ? (
                         <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-rose-100 text-rose-800 border border-rose-300">
                           No Email
                         </span>
                       ) : (
-                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-100 text-amber-800 border border-amber-300">
-                          Unsent
-                        </span>
+                        <div className="flex flex-col items-center">
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-100 text-amber-800 border border-amber-300">
+                            Unsent
+                          </span>
+                          {c.last_email_date && (
+                            <span className="text-[9px] text-amber-700 font-mono mt-0.5">
+                              Prior: {c.last_email_date.split(" ")[0]}
+                            </span>
+                          )}
+                        </div>
                       )}
                     </td>
                     <td className="py-3 px-3 text-center">

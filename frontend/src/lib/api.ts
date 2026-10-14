@@ -18,10 +18,18 @@ async function handleResponse<T>(res: Response): Promise<T> {
   return res.json() as Promise<T>;
 }
 
-export async function fetchAuditData(minBalance: number = 0.01, date?: string): Promise<AuditResponse> {
+export async function fetchAuditData(
+  minBalance: number = 0.01,
+  date?: string,
+  period: string = "this_month"
+): Promise<AuditResponse> {
   const params = new URLSearchParams();
   if (minBalance) params.append("min_balance", minBalance.toString());
-  if (date) params.append("date", date);
+  if (date) {
+    params.append("date", date);
+  } else if (period) {
+    params.append("period", period);
+  }
 
   const url = `${API_BASE}/api/v1/emails/audit-outstanding${params.toString() ? `?${params.toString()}` : ""}`;
   const res = await fetch(url, { cache: "no-store" });

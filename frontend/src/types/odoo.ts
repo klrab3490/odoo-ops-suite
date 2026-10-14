@@ -5,10 +5,16 @@ export interface CustomerAuditItem {
   email: string | null;
   outstanding_balance: number;
   overdue_amount: number;
-  invoice_count: number;
+  due_amount?: number;
+  original_amount?: number;
+  invoice_count?: number;
+  invoices_count?: number;
   is_delivered: boolean;
   status: "delivered" | "unsent" | "failed";
   error_reason?: string | null;
+  reason?: string | null;
+  failure_reason?: string | null;
+  last_email_date?: string | null;
   last_message_date?: string | null;
   last_message_subject?: string | null;
 }
@@ -29,6 +35,10 @@ export interface AuditSummary {
 }
 
 export interface AuditResponse {
+  check_timestamp?: string;
+  target_date?: string;
+  period?: string;
+  period_label?: string;
   all_emails_sent: boolean;
   status_verdict: string;
   summary: AuditSummary;
