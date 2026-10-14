@@ -1,6 +1,8 @@
 import ssl
 import base64
 import logging
+import threading
+import http.client
 import xmlrpc.client
 from typing import Any, Dict, List, Optional, Tuple, Union
 from app.config import settings
@@ -20,8 +22,10 @@ class OdooAuthenticationError(OdooClientError):
 
 class OdooClient:
     """
-    Robust XML-RPC client for interacting with Odoo instances.
+    Robust, thread-safe XML-RPC client for interacting with Odoo instances.
     Compatible with Odoo 12, 13, 14, 15, 16, 17, and 18.
+    Uses thread-local storage for xmlrpc.client.ServerProxy to safely handle
+    concurrent requests from FastAPI worker threads without connection state collisions.
     """
 
     def __init__(
@@ -39,10 +43,8 @@ class OdooClient:
         self.ssl_verify = settings.ODOO_SSL_VERIFY if ssl_verify is None else ssl_verify
 
         self._uid: Optional[int] = None
-        self._common_proxy: Optional[xmlrpc.client.ServerProxy] = None
-        self._object_proxy: Optional[xmlrpc.client.ServerProxy] = None
-
-        self._init_proxies()
+        self._auth_lock = threading.Lock()
+        self._local = threading.local()
 
     def _get_ssl_context(self) -> ssl.SSLContext:
         try:
@@ -60,58 +62,88 @@ class OdooClient:
         ctx.verify_mode = ssl.CERT_NONE
         return ctx
 
-    def _init_proxies(self) -> None:
+    def _create_proxy(self, endpoint: str) -> xmlrpc.client.ServerProxy:
         ssl_ctx = self._get_ssl_context()
-        common_url = f"{self.url}/xmlrpc/2/common"
-        object_url = f"{self.url}/xmlrpc/2/object"
+        return xmlrpc.client.ServerProxy(
+            f"{self.url}/xmlrpc/2/{endpoint}",
+            context=ssl_ctx,
+            allow_none=True,
+        )
 
-        self._common_proxy = xmlrpc.client.ServerProxy(
-            common_url,
-            context=ssl_ctx,
-            allow_none=True
-        )
-        self._object_proxy = xmlrpc.client.ServerProxy(
-            object_url,
-            context=ssl_ctx,
-            allow_none=True
-        )
+    def _init_proxies(self) -> None:
+        self._local.common_proxy = self._create_proxy("common")
+        self._local.object_proxy = self._create_proxy("object")
+
+    def _reset_proxies(self) -> None:
+        self._local.common_proxy = None
+        self._local.object_proxy = None
+
+    @property
+    def _common_proxy(self) -> xmlrpc.client.ServerProxy:
+        proxy = getattr(self._local, "common_proxy", None)
+        if proxy is None:
+            proxy = self._create_proxy("common")
+            self._local.common_proxy = proxy
+        return proxy
+
+    @_common_proxy.setter
+    def _common_proxy(self, val: Any) -> None:
+        self._local.common_proxy = val
+
+    @property
+    def _object_proxy(self) -> xmlrpc.client.ServerProxy:
+        proxy = getattr(self._local, "object_proxy", None)
+        if proxy is None:
+            proxy = self._create_proxy("object")
+            self._local.object_proxy = proxy
+        return proxy
+
+    @_object_proxy.setter
+    def _object_proxy(self, val: Any) -> None:
+        self._local.object_proxy = val
 
     def get_server_version(self) -> Dict[str, Any]:
         """Fetch Odoo server version details."""
         try:
             return self._common_proxy.version()
         except Exception as e:
+            self._reset_proxies()
             logger.error(f"Failed to fetch Odoo server version: {e}")
             raise OdooClientError(f"Connection to Odoo failed at {self.url}: {str(e)}")
 
     def authenticate(self, force: bool = False) -> int:
         """
         Authenticate against Odoo and return user ID (UID).
-        Caches UID unless force=True.
+        Caches UID unless force=True. Thread-safe with double-checked locking.
         """
         if self._uid and not force:
             return self._uid
 
-        try:
-            uid = self._common_proxy.authenticate(
-                self.db,
-                self.username,
-                self.password,
-                {}
-            )
-            if not uid:
-                raise OdooAuthenticationError(
-                    f"Authentication failed for user '{self.username}' on database '{self.db}'."
+        with self._auth_lock:
+            if self._uid and not force:
+                return self._uid
+
+            try:
+                uid = self._common_proxy.authenticate(
+                    self.db,
+                    self.username,
+                    self.password,
+                    {}
                 )
-            self._uid = uid
-            logger.info(f"Successfully authenticated with Odoo (UID: {uid})")
-            return self._uid
-        except xmlrpc.client.Fault as fault:
-            logger.error(f"Odoo XML-RPC fault during authentication: {fault}")
-            raise OdooAuthenticationError(f"Odoo Fault: {fault.faultString}")
-        except Exception as e:
-            logger.error(f"Odoo authentication exception: {e}")
-            raise OdooClientError(f"Failed to connect to Odoo server: {str(e)}")
+                if not uid:
+                    raise OdooAuthenticationError(
+                        f"Authentication failed for user '{self.username}' on database '{self.db}'."
+                    )
+                self._uid = uid
+                logger.info(f"Successfully authenticated with Odoo (UID: {uid})")
+                return self._uid
+            except xmlrpc.client.Fault as fault:
+                logger.error(f"Odoo XML-RPC fault during authentication: {fault}")
+                raise OdooAuthenticationError(f"Odoo Fault: {fault.faultString}")
+            except Exception as e:
+                self._reset_proxies()
+                logger.error(f"Odoo authentication exception: {e}")
+                raise OdooClientError(f"Failed to connect to Odoo server: {str(e)}")
 
     @property
     def uid(self) -> int:
@@ -128,7 +160,7 @@ class OdooClient:
     ) -> Any:
         """
         Execute an Odoo ORM method via XML-RPC execute_kw.
-        Automatically re-authenticates if needed.
+        Automatically re-authenticates if needed and retries once on connection/transport errors.
         """
         if args is None:
             args = []
@@ -167,7 +199,28 @@ class OdooClient:
                 return True
             logger.error(f"Error executing {model}.{method}: {fault.faultString}")
             raise OdooClientError(f"Odoo RPC error on {model}.{method}: {fault.faultString}")
+        except (http.client.HTTPException, ConnectionError, OSError) as conn_err:
+            # Handle broken transport/keepalive disconnect or state error and retry once with a fresh socket
+            logger.warning(
+                f"Transport connection error on {model}.{method}: {conn_err}. Reconnecting and retrying..."
+            )
+            self._reset_proxies()
+            try:
+                return self._object_proxy.execute_kw(
+                    self.db,
+                    self.uid,
+                    self.password,
+                    model,
+                    method,
+                    args,
+                    kwargs
+                )
+            except Exception as retry_err:
+                self._reset_proxies()
+                logger.error(f"Connection error executing {model}.{method} after retry: {retry_err}")
+                raise OdooClientError(f"Failed to execute {model}.{method}: {str(retry_err)}")
         except Exception as e:
+            self._reset_proxies()
             logger.error(f"Connection error executing {model}.{method}: {e}")
             raise OdooClientError(f"Failed to execute {model}.{method}: {str(e)}")
 
