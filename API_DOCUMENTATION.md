@@ -250,7 +250,13 @@ curl -X GET "http://localhost:9000/api/v1/emails/reminder-templates"
 **Sample Response (`200 OK`):**
 ```json
 {
-  "available_levels": ["standard", "credit_exceeded", "urgent_supply_hold"],
+  "available_levels": [
+    "standard",
+    "pending_payment",
+    "credit_exceeded",
+    "urgent_payment",
+    "urgent_supply_hold"
+  ],
   "templates": {
     "standard": {
       "template_id": 25,
@@ -258,14 +264,24 @@ curl -X GET "http://localhost:9000/api/v1/emails/reminder-templates"
       "subject": "Outstanding Statement of Account from Obaid Gases LLC",
       "intro_p": "Please find attached the Outstanding Statement of Account (SOA)..."
     },
+    "pending_payment": {
+      "template_id": 31,
+      "name": "Partner Outstanding: Pending Payment Reminder",
+      "subject": "Payment Reminder – Pending Invoices – Obaid Gases LLC"
+    },
     "credit_exceeded": {
       "template_id": 28,
       "name": "Partner Outstanding: Overdue (Credit Period Exceeded)",
       "subject": "Payment Reminder – Invoices Exceeding Credit Period – Obaid Gases LLC"
     },
+    "urgent_payment": {
+      "template_id": 30,
+      "name": "Partner Outstanding: Urgent Payment Reminder",
+      "subject": "Urgent Payment Reminder – Overdue Invoices – Obaid Gases LLC"
+    },
     "urgent_supply_hold": {
       "template_id": 29,
-      "name": "Partner Outstanding: Urgent Notice (Supply Interruption Warning)",
+      "name": "Partner Outstanding: Urgent Notice (Supply Suspension Warning)",
       "subject": "Urgent Payment Reminder – Overdue Account – Obaid Gases LLC"
     }
   }
@@ -281,7 +297,7 @@ Dispatches a customized Statement of Account email with attached PDF and logs th
 | Field | Type | Required | Description |
 | :--- | :--- | :--- | :--- |
 | `outstanding_id` | `integer` | Yes | Target account ID in `partner.outstanding` |
-| `reminder_level` | `string` | No | `"standard"`, `"credit_exceeded"`, or `"urgent_supply_hold"` (default: `"standard"`) |
+| `reminder_level` | `string` | No | `"standard"`, `"pending_payment"`, `"credit_exceeded"`, `"urgent_payment"`, or `"urgent_supply_hold"` (default: `"credit_exceeded"`) |
 | `custom_note` | `string` | No | Optional special instruction injected into email body |
 | `custom_subject` | `string` | No | Subject line override |
 | `recipient_email_override` | `string` | No | Override recipient email address |

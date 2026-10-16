@@ -21,8 +21,6 @@ import {
   CalendarRange,
   MailCheck,
   ShieldCheck,
-  FileText,
-  AlertTriangle,
   MessageSquareQuote,
   Sparkles,
   Mail,
@@ -88,8 +86,29 @@ export default function DashboardPage() {
   }, [period, addToast]);
 
   useEffect(() => {
-    loadData();
-  }, [loadData]);
+    let ignore = false;
+    async function syncData() {
+      try {
+        const data = await fetchAuditData(0.01, undefined, period);
+        if (!ignore) {
+          setAuditData(data);
+        }
+      } catch (err: unknown) {
+        if (!ignore) {
+          const msg = err instanceof Error ? err.message : String(err);
+          addToast(`Error loading Odoo balances: ${msg}`, "error");
+        }
+      } finally {
+        if (!ignore) {
+          setIsLoading(false);
+        }
+      }
+    }
+    syncData();
+    return () => {
+      ignore = true;
+    };
+  }, [period, addToast]);
 
   // Combined List of Customers
   const allCustomers = useMemo(() => {
@@ -109,11 +128,12 @@ export default function DashboardPage() {
     addUnique(auditData.delivered_customers || []);
     addUnique(auditData.failed_customers || []);
     addUnique(auditData.not_sent_customers || []);
+    addUnique(auditData.current_customers || []);
 
     return list.sort((a, b) => {
-      // Prioritize unsent customers with email to top
-      const aUnsent = !a.is_delivered && Boolean(a.email) ? 1 : 0;
-      const bUnsent = !b.is_delivered && Boolean(b.email) ? 1 : 0;
+      // Prioritize unsent customers (> 30 days) with email to top
+      const aUnsent = a.status === "unsent" && Boolean(a.email) ? 1 : 0;
+      const bUnsent = b.status === "unsent" && Boolean(b.email) ? 1 : 0;
       if (aUnsent !== bUnsent) return bUnsent - aUnsent;
       return (b.outstanding_balance || 0) - (a.outstanding_balance || 0);
     });
@@ -155,7 +175,9 @@ export default function DashboardPage() {
 
     const templateNames: Record<ReminderLevel, string> = {
       standard: "Standard Statement (Template 25)",
+      pending_payment: "Pending Payment Reminder (Template 31)",
       credit_exceeded: "Credit Period Exceeded (Template 28)",
+      urgent_payment: "Urgent Payment Reminder (Template 30)",
       urgent_supply_hold: "Urgent Supply Hold Warning (Template 29)",
     };
 
@@ -323,7 +345,7 @@ export default function DashboardPage() {
                       : "text-slate-600 hover:text-slate-900"
                   }`}
                 >
-                  This Month (Oct 2026)
+                  This Month
                 </button>
                 <button
                   type="button"
@@ -385,8 +407,12 @@ export default function DashboardPage() {
                     if (isSelected) {
                       if (tmpl.id === "urgent_supply_hold") {
                         style = "bg-rose-600 text-white border-rose-600 shadow-xs font-bold";
+                      } else if (tmpl.id === "urgent_payment") {
+                        style = "bg-orange-600 text-white border-orange-600 shadow-xs font-bold";
                       } else if (tmpl.id === "credit_exceeded") {
                         style = "bg-amber-600 text-white border-amber-600 shadow-xs font-bold";
+                      } else if (tmpl.id === "pending_payment") {
+                        style = "bg-sky-600 text-white border-sky-600 shadow-xs font-bold";
                       } else {
                         style = "bg-teal-600 text-white border-teal-600 shadow-xs font-bold";
                       }

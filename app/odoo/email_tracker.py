@@ -14,6 +14,13 @@ REMINDER_TEMPLATES = {
         "intro_p": "Please find attached the <strong>Outstanding Statement of Account (SOA)</strong> as on date, for your kind reference. We kindly request you to review the statement and arrange for the settlement of any pending dues at your earliest convenience.",
         "urgency_badge": None,
     },
+    "pending_payment": {
+        "template_id": 31,
+        "name": "Partner Outstanding: Pending Payment Reminder",
+        "subject": "Payment Reminder – Pending Invoices – Obaid Gases LLC",
+        "intro_p": "We hope this email finds you well. This is a gentle reminder regarding the <strong>pending payment</strong> on your account as per the attached Statement of Account (SOA). We kindly request you to review the statement and arrange for settlement at your earliest convenience.",
+        "urgency_badge": "REMINDER: Pending Invoices Due for Settlement",
+    },
     "credit_exceeded": {
         "template_id": 28,
         "name": "Partner Outstanding: Overdue (Credit Period Exceeded)",
@@ -21,9 +28,16 @@ REMINDER_TEMPLATES = {
         "intro_p": "Our records indicate that your account has outstanding invoices that have <strong>exceeded the agreed credit period</strong>. We kindly request you to review the attached Statement of Account (SOA) and arrange for payment at your earliest convenience to maintain your credit facility in good standing.",
         "urgency_badge": "NOTICE: Payment Past Due Credit Terms",
     },
+    "urgent_payment": {
+        "template_id": 30,
+        "name": "Partner Outstanding: Urgent Payment Reminder",
+        "subject": "Urgent Payment Reminder – Overdue Invoices – Obaid Gases LLC",
+        "intro_p": "This is an <strong>urgent reminder</strong> regarding outstanding invoices on your account that remain unpaid past their due dates. We kindly request your prompt attention and immediate arrangement for settlement to bring your account up to date and avoid further credit action.",
+        "urgency_badge": "URGENT REMINDER: Immediate Payment Required for Overdue Invoices",
+    },
     "urgent_supply_hold": {
         "template_id": 29,
-        "name": "Partner Outstanding: Urgent Notice (Supply Interruption Warning)",
+        "name": "Partner Outstanding: Urgent Notice (Supply Suspension Warning)",
         "subject": "Urgent Payment Reminder – Overdue Account – Obaid Gases LLC",
         "intro_p": "This is an <strong>urgent reminder</strong> regarding overdue invoices on your account that are significantly past the agreed credit terms. We kindly request you to arrange payment <strong>immediately</strong> to prevent any interruption to your account and to ensure the continuous supply of products and services.",
         "urgency_badge": "CRITICAL: Immediate Payment Required to Avoid Supply Suspension",
@@ -44,9 +58,14 @@ class EmailTrackerService:
         self,
         min_balance: float = 0.01,
         target_date: Optional[str] = None,
+        min_invoice_age_days: int = 30,
     ) -> Dict[str, Any]:
         """
-        Comprehensive audit of the 58 customers in Obaid Gases 'partner.outstanding'.
+        Audits all customers from the 'Outstanding' screen (`partner.outstanding`).
+        - Determines whether statements were dispatched in the active statement cycle (defaults to current month).
+        - For accounts that have not received an SOA, classifies them as 'unsent' only if they have
+          invoices older than 30 days (min_invoice_age_days).
+        - Accounts whose invoices are all within 30-day terms are classified as 'current' (within terms).
         """
         recs = self.odoo.search_read(
             "partner.outstanding",
@@ -111,9 +130,32 @@ class EmailTrackerService:
             for nr in notif_records:
                 notifs[nr["id"]] = nr
 
+        # Batch fetch all outstanding lines to evaluate invoice age (> 30 days)
+        all_line_ids: List[int] = []
+        for r in recs:
+            all_line_ids.extend(r.get("outstanding_lines") or [])
+
+        lines_by_id: Dict[int, Dict[str, Any]] = {}
+        if all_line_ids:
+            try:
+                for i in range(0, len(all_line_ids), 1000):
+                    chunk = all_line_ids[i:i + 1000]
+                    line_records = self.odoo.search_read(
+                        "partner.outstanding.line",
+                        domain=[("id", "in", chunk)],
+                        fields=["id", "name", "date", "due_date", "days", "invoice_amount", "outstanding_amount"],
+                        limit=len(chunk) + 100,
+                    )
+                    for lr in line_records:
+                        lines_by_id[lr["id"]] = lr
+            except Exception as e:
+                logger.warning(f"Could not batch read partner.outstanding.line records: {e}")
+
+        today = now.date()
         delivered_list: List[Dict[str, Any]] = []
         failed_list: List[Dict[str, Any]] = []
         not_sent_list: List[Dict[str, Any]] = []
+        current_list: List[Dict[str, Any]] = []
 
         for r in recs:
             rid = r["id"]
@@ -137,32 +179,96 @@ class EmailTrackerService:
             due_amt = float(r.get("due_amount") or 0.0)
             inv_count = len(r.get("outstanding_lines") or [])
 
-            if not period_msgs:
-                # Not sent in the audited statement period!
-                reason = "Never sent yet"
-                if not r["email"]:
-                    reason = "Missing email address in Odoo"
-                elif latest_ever:
-                    last_d = latest_ever["date"].split(" ")[0] if latest_ever.get("date") else "earlier"
-                    reason = f"Not sent this month (Last sent: {last_d})"
+            # Calculate invoice age across open lines
+            cust_line_ids = r.get("outstanding_lines") or []
+            cust_lines = [lines_by_id[lid] for lid in cust_line_ids if lid in lines_by_id]
 
-                not_sent_list.append({
-                    "outstanding_id": rid,
-                    "partner_id": r["partner_id"][0] if r.get("partner_id") else None,
-                    "customer_name": r["name"],
-                    "email": r["email"] or None,
-                    "original_amount": round(original_amt, 2),
-                    "outstanding_balance": round(outstanding_amt, 2),
-                    "overdue_amount": round(overdue_amt, 2),
-                    "due_amount": round(due_amt, 2),
-                    "invoices_count": inv_count,
-                    "is_delivered": False,
-                    "status": "unsent",
-                    "last_email_date": latest_ever["date"] if latest_ever else None,
-                    "last_message_date": latest_ever["date"] if latest_ever else None,
-                    "last_message_subject": latest_ever["subject"] if latest_ever else None,
-                    "reason": reason,
-                })
+            oldest_invoice_days = 0
+            oldest_invoice_date: Optional[str] = None
+            has_invoice_over_age = False
+
+            for line in cust_lines:
+                raw_d = line.get("date")
+                if raw_d:
+                    try:
+                        clean_d = str(raw_d)[:10]
+                        dt = datetime.strptime(clean_d, "%Y-%m-%d").date()
+                        age = (today - dt).days
+                        if age > oldest_invoice_days:
+                            oldest_invoice_days = age
+                            oldest_invoice_date = clean_d
+                        if age > min_invoice_age_days:
+                            has_invoice_over_age = True
+                    except Exception:
+                        pass
+
+                # If days remaining is negative, line is overdue
+                days_rem = line.get("days")
+                if days_rem is not None and days_rem < 0:
+                    has_invoice_over_age = True
+
+            # If partner has overdue amount > 0, they have open dues past credit terms
+            if overdue_amt > 0.01:
+                has_invoice_over_age = True
+                if oldest_invoice_days < (min_invoice_age_days + 1):
+                    oldest_invoice_days = max(oldest_invoice_days, min_invoice_age_days + 1)
+
+            if not period_msgs:
+                # Customer was NOT sent a statement in the audited period
+                if has_invoice_over_age:
+                    # Overdue or invoice > 30 days old: flag as Unsent (Needs Dispatch)
+                    reason = f"Invoice > {min_invoice_age_days}d old"
+                    if not r["email"]:
+                        reason = "Missing email address in Odoo"
+                    elif latest_ever:
+                        last_d = latest_ever["date"].split(" ")[0] if latest_ever.get("date") else "earlier"
+                        reason = f"Invoice > {min_invoice_age_days}d old ({oldest_invoice_days}d) – Not sent this month (Last: {last_d})"
+                    else:
+                        reason = f"Invoice > {min_invoice_age_days}d old ({oldest_invoice_days}d) – Never sent"
+
+                    not_sent_list.append({
+                        "outstanding_id": rid,
+                        "partner_id": r["partner_id"][0] if r.get("partner_id") else None,
+                        "customer_name": r["name"],
+                        "email": r["email"] or None,
+                        "original_amount": round(original_amt, 2),
+                        "outstanding_balance": round(outstanding_amt, 2),
+                        "overdue_amount": round(overdue_amt, 2),
+                        "due_amount": round(due_amt, 2),
+                        "invoices_count": inv_count,
+                        "is_delivered": False,
+                        "status": "unsent",
+                        "has_invoice_over_30_days": True,
+                        "oldest_invoice_date": oldest_invoice_date,
+                        "oldest_invoice_age_days": oldest_invoice_days,
+                        "last_email_date": latest_ever["date"] if latest_ever else None,
+                        "last_message_date": latest_ever["date"] if latest_ever else None,
+                        "last_message_subject": latest_ever["subject"] if latest_ever else None,
+                        "reason": reason,
+                    })
+                else:
+                    # All invoices are within 30-day terms (< 30 days old): classify as Current
+                    age_str = f"{oldest_invoice_days}d" if oldest_invoice_days > 0 else "recent"
+                    current_list.append({
+                        "outstanding_id": rid,
+                        "partner_id": r["partner_id"][0] if r.get("partner_id") else None,
+                        "customer_name": r["name"],
+                        "email": r["email"] or None,
+                        "original_amount": round(original_amt, 2),
+                        "outstanding_balance": round(outstanding_amt, 2),
+                        "overdue_amount": round(overdue_amt, 2),
+                        "due_amount": round(due_amt, 2),
+                        "invoices_count": inv_count,
+                        "is_delivered": False,
+                        "status": "current",
+                        "has_invoice_over_30_days": False,
+                        "oldest_invoice_date": oldest_invoice_date,
+                        "oldest_invoice_age_days": oldest_invoice_days,
+                        "last_email_date": latest_ever["date"] if latest_ever else None,
+                        "last_message_date": latest_ever["date"] if latest_ever else None,
+                        "last_message_subject": latest_ever["subject"] if latest_ever else None,
+                        "reason": f"Within 30-day terms (Oldest invoice: {age_str})",
+                    })
             else:
                 latest = period_msgs[0]
                 nids = latest.get("notification_ids") or []
@@ -183,6 +289,9 @@ class EmailTrackerService:
                     "due_amount": round(due_amt, 2),
                     "invoices_count": inv_count,
                     "is_delivered": not is_failed,
+                    "has_invoice_over_30_days": has_invoice_over_age,
+                    "oldest_invoice_date": oldest_invoice_date,
+                    "oldest_invoice_age_days": oldest_invoice_days,
                     "last_email_date": latest["date"],
                     "last_message_date": latest["date"],
                     "subject": latest["subject"],
@@ -213,22 +322,25 @@ class EmailTrackerService:
             "target_date": period,
             "period": period,
             "period_label": period_desc,
+            "min_invoice_age_days": min_invoice_age_days,
             "all_emails_sent": all_sent,
             "summary": {
                 "total_outstanding_customers": total_customers,
                 "successfully_delivered_count": len(delivered_list),
                 "failed_bounced_count": len(failed_list),
                 "not_sent_count": len(not_sent_list),
-                "delivery_rate_percentage": round((len(delivered_list) / total_customers * 100), 1) if total_customers > 0 else 0.0,
+                "current_within_terms_count": len(current_list),
+                "delivery_rate_percentage": round((len(delivered_list) / (len(delivered_list) + len(not_sent_list) + len(failed_list)) * 100), 1) if (len(delivered_list) + len(not_sent_list) + len(failed_list)) > 0 else 100.0,
             },
             "status_verdict": (
-                f"ALL SENT: Every outstanding customer was emailed for {period_desc}."
+                f"ALL SENT: Every customer with invoices > {min_invoice_age_days}d old was emailed for {period_desc}."
                 if all_sent
-                else f"CYCLE STATUS ({period_desc}): {len(delivered_list)}/{total_customers} delivered, {len(not_sent_list)} unsent, {len(failed_list)} failed."
+                else f"CYCLE STATUS ({period_desc}): {len(delivered_list)} delivered, {len(not_sent_list)} unsent (>30d), {len(current_list)} within terms (<30d), {len(failed_list)} failed."
             ),
             "delivered_customers": delivered_list,
             "failed_customers": failed_list,
             "not_sent_customers": not_sent_list,
+            "current_customers": current_list,
         }
 
     def render_customized_html_body(
@@ -246,8 +358,18 @@ class EmailTrackerService:
         intro_text = config["intro_p"]
         badge_html = ""
         if config["urgency_badge"]:
-            badge_color = "#C53030" if reminder_level == "urgent_supply_hold" else "#C05621"
-            badge_bg = "#FFF5F5" if reminder_level == "urgent_supply_hold" else "#FFFAF0"
+            if reminder_level == "urgent_supply_hold":
+                badge_color = "#C53030"
+                badge_bg = "#FFF5F5"
+            elif reminder_level in ("urgent_payment", "urgent_payment_reminder", "urgent"):
+                badge_color = "#C2410C"
+                badge_bg = "#FFF7ED"
+            elif reminder_level in ("pending_payment", "pending_payment_reminder", "pending"):
+                badge_color = "#0369A1"
+                badge_bg = "#F0F9FF"
+            else:
+                badge_color = "#C05621"
+                badge_bg = "#FFFAF0"
             badge_html = f"""
             <div style="background-color: {badge_bg}; border-left: 4px solid {badge_color}; padding: 10px 14px; margin-bottom: 14px; font-size: 13px; font-weight: bold; color: {badge_color};">
                 {config["urgency_badge"]}
@@ -329,6 +451,11 @@ class EmailTrackerService:
             raise ValueError(f"No recipient email found for {rec['name']} (ID {outstanding_id}).")
 
         # 2. Determine subject & template
+        if reminder_level in ("urgent", "urgent_payment_reminder"):
+            reminder_level = "urgent_payment"
+        elif reminder_level in ("pending", "pending_payment_reminder"):
+            reminder_level = "pending_payment"
+
         template_cfg = REMINDER_TEMPLATES.get(reminder_level, REMINDER_TEMPLATES["credit_exceeded"])
         template_id = template_cfg.get("template_id", 25)
         subject = custom_subject or template_cfg["subject"]
@@ -416,10 +543,6 @@ class EmailTrackerService:
                 fields=["id"],
                 limit=1,
             )
-            if existing:
-                created.append({"level": level, "name": cfg["name"], "id": existing[0]["id"], "status": "already_exists"})
-                continue
-
             sample_body = self.render_customized_html_body(
                 partner_name="${object.partner_id.name}",
                 outstanding_amount=0.0,
@@ -434,6 +557,11 @@ class EmailTrackerService:
                 "email_to": "${(object.email or object.partner_id.email or '')|safe}",
                 "report_template_ids": [(6, 0, report_template_ids)],
             }
+            if existing:
+                self.odoo.execute_kw("mail.template", "write", [[existing[0]["id"]], vals])
+                created.append({"level": level, "name": cfg["name"], "id": existing[0]["id"], "status": "updated"})
+                continue
+
             new_id = self.odoo.execute_kw("mail.template", "create", [vals])
             created.append({"level": level, "name": cfg["name"], "id": new_id, "status": "created"})
 

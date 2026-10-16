@@ -102,7 +102,8 @@
       </div>
 
       <!-- 3 Tiered Templates -->
-      <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+      <!-- 5 Tiered Templates -->
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3">
         <!-- Template 1: Standard -->
         <label class="relative flex flex-col p-3.5 border-2 rounded-xl cursor-pointer transition hover:bg-slate-50 border-slate-200 has-[:checked]:border-teal-600 has-[:checked]:bg-teal-50/30">
           <div class="flex items-center justify-between mb-1.5">
@@ -115,10 +116,25 @@
           <p class="text-xs text-slate-600 mt-1 leading-relaxed">
             Polite monthly statement review request with attached SOA PDF.
           </p>
-          <div class="mt-2 text-[11px] text-slate-500 font-medium">Subject: Outstanding Statement of Account</div>
+          <div class="mt-2 text-[11px] text-slate-500 font-medium truncate">Subject: Outstanding Statement of Account</div>
         </label>
 
-        <!-- Template 2: Overdue (Credit Period Exceeded) -->
+        <!-- Template 2: Pending Payment Reminder -->
+        <label class="relative flex flex-col p-3.5 border-2 rounded-xl cursor-pointer transition hover:bg-slate-50 border-slate-200 has-[:checked]:border-sky-600 has-[:checked]:bg-sky-50/30">
+          <div class="flex items-center justify-between mb-1.5">
+            <span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-sky-100 text-sky-800">
+              Template ID 31
+            </span>
+            <input type="radio" name="template" value="pending_payment" class="text-sky-600 focus:ring-sky-500 h-4 w-4">
+          </div>
+          <span class="font-bold text-slate-900 text-sm">Pending Payment Reminder</span>
+          <p class="text-xs text-slate-600 mt-1 leading-relaxed">
+            Gentle reminder for pending dues approaching or newly past due date.
+          </p>
+          <div class="mt-2 text-[11px] text-slate-500 font-medium truncate">Subject: Payment Reminder – Pending Invoices</div>
+        </label>
+
+        <!-- Template 3: Overdue (Credit Period Exceeded) -->
         <label class="relative flex flex-col p-3.5 border-2 rounded-xl cursor-pointer transition hover:bg-slate-50 border-slate-200 has-[:checked]:border-amber-600 has-[:checked]:bg-amber-50/30">
           <div class="flex items-center justify-between mb-1.5">
             <span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-100 text-amber-800">
@@ -130,10 +146,25 @@
           <p class="text-xs text-slate-600 mt-1 leading-relaxed">
             Firm reminder that invoices have passed agreed credit terms.
           </p>
-          <div class="mt-2 text-[11px] text-slate-500 font-medium">Subject: Invoices Exceeding Credit Period</div>
+          <div class="mt-2 text-[11px] text-slate-500 font-medium truncate">Subject: Invoices Exceeding Credit Period</div>
         </label>
 
-        <!-- Template 3: Urgent Notice (Supply Suspension Warning) -->
+        <!-- Template 4: Urgent Payment Reminder -->
+        <label class="relative flex flex-col p-3.5 border-2 rounded-xl cursor-pointer transition hover:bg-slate-50 border-slate-200 has-[:checked]:border-orange-600 has-[:checked]:bg-orange-50/30">
+          <div class="flex items-center justify-between mb-1.5">
+            <span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-orange-100 text-orange-800">
+              Template ID 30
+            </span>
+            <input type="radio" name="template" value="urgent_payment" class="text-orange-600 focus:ring-orange-500 h-4 w-4">
+          </div>
+          <span class="font-bold text-slate-900 text-sm">Urgent Payment Reminder</span>
+          <p class="text-xs text-slate-600 mt-1 leading-relaxed">
+            Urgent notification requesting immediate settlement of past-due balances.
+          </p>
+          <div class="mt-2 text-[11px] text-slate-500 font-medium truncate">Subject: Urgent Payment Reminder – Overdue Invoices</div>
+        </label>
+
+        <!-- Template 5: Urgent Notice (Supply Suspension Warning) -->
         <label class="relative flex flex-col p-3.5 border-2 rounded-xl cursor-pointer transition hover:bg-slate-50 border-slate-200 has-[:checked]:border-rose-600 has-[:checked]:bg-rose-50/30">
           <div class="flex items-center justify-between mb-1.5">
             <span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-rose-100 text-rose-800">
@@ -145,7 +176,7 @@
           <p class="text-xs text-slate-600 mt-1 leading-relaxed">
             Critical notice warning of delivery hold &amp; account suspension.
           </p>
-          <div class="mt-2 text-[11px] text-slate-500 font-medium">Subject: Urgent Payment Notice – Overdue Account</div>
+          <div class="mt-2 text-[11px] text-slate-500 font-medium truncate">Subject: Urgent Payment Notice – Overdue Account</div>
         </label>
       </div>
 
@@ -1021,7 +1052,9 @@
       const template = getSelectedTemplate();
       const templateNames = {
         standard: 'Standard Statement (Template 25)',
+        pending_payment: 'Pending Payment Reminder (Template 31)',
         credit_exceeded: 'Credit Period Exceeded (Template 28)',
+        urgent_payment: 'Urgent Payment Reminder (Template 30)',
         urgent_supply_hold: 'Urgent Supply Hold Warning (Template 29)',
       };
 
@@ -1091,13 +1124,17 @@
 
       const subjects = {
         standard: 'Outstanding Statement of Account from Obaid Gases LLC',
+        pending_payment: 'Payment Reminder – Pending Invoices – Obaid Gases LLC',
         credit_exceeded: 'Payment Reminder – Invoices Exceeding Credit Period – Obaid Gases LLC',
+        urgent_payment: 'Urgent Payment Reminder – Overdue Invoices – Obaid Gases LLC',
         urgent_supply_hold: 'Urgent Payment Reminder – Overdue Account – Obaid Gases LLC',
       };
 
       const intros = {
         standard: 'Please find attached the <strong>Outstanding Statement of Account (SOA)</strong> as on date, for your kind reference. We kindly request you to review the statement and arrange for the settlement of any pending dues at your earliest convenience.',
+        pending_payment: 'We hope this email finds you well. This is a gentle reminder regarding the <strong>pending payment</strong> on your account as per the attached Statement of Account (SOA). We kindly request you to review the statement and arrange for settlement at your earliest convenience.',
         credit_exceeded: 'Our records indicate that your account has outstanding invoices that have <strong>exceeded the agreed credit period</strong>. We kindly request you to review the attached Statement of Account (SOA) and arrange for payment at your earliest convenience to maintain your credit facility in good standing.',
+        urgent_payment: 'This is an <strong>urgent reminder</strong> regarding outstanding invoices on your account that remain unpaid past their due dates. We kindly request your prompt attention and immediate arrangement for settlement to bring your account up to date and avoid further credit action.',
         urgent_supply_hold: 'This is an <strong>urgent reminder</strong> regarding overdue invoices on your account that are significantly past the agreed credit terms. We kindly request you to arrange payment <strong>immediately</strong> to prevent any interruption to your account and to ensure the continuous supply of products and services.',
       };
 
@@ -1112,9 +1149,13 @@
 
       let badgeHtml = '';
       if (template === 'urgent_supply_hold') {
-        badgeHtml = `<div style="background-color: #fff5f5; border-left: 4px solid #e53e3e; padding: 8px 12px; margin-bottom: 12px; font-weight: bold; color: #c53030;">URGENT NOTICE: Overdue Balance Significantly Exceeding Agreed Credit Period</div>`;
+        badgeHtml = `<div style="background-color: #fff5f5; border-left: 4px solid #e53e3e; padding: 8px 12px; margin-bottom: 12px; font-weight: bold; color: #c53030;">CRITICAL: Immediate Payment Required to Avoid Supply Suspension</div>`;
+      } else if (template === 'urgent_payment') {
+        badgeHtml = `<div style="background-color: #fff7ed; border-left: 4px solid #ea580c; padding: 8px 12px; margin-bottom: 12px; font-weight: bold; color: #c2410c;">URGENT REMINDER: Immediate Payment Required for Overdue Invoices</div>`;
       } else if (template === 'credit_exceeded') {
         badgeHtml = `<div style="background-color: #fffaf0; border-left: 4px solid #dd6b20; padding: 8px 12px; margin-bottom: 12px; font-weight: bold; color: #c05621;">NOTICE: Payment Past Due Credit Terms</div>`;
+      } else if (template === 'pending_payment') {
+        badgeHtml = `<div style="background-color: #f0f9ff; border-left: 4px solid #0284c7; padding: 8px 12px; margin-bottom: 12px; font-weight: bold; color: #0369a1;">REMINDER: Pending Invoices Due for Settlement</div>`;
       }
 
       document.getElementById('preview-body').innerHTML = `

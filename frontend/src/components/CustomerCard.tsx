@@ -9,6 +9,7 @@ import {
   AlertCircle,
   CheckCircle2,
   Clock,
+  ShieldCheck,
   Copy,
   Check,
 } from "lucide-react";
@@ -99,10 +100,15 @@ export function CustomerCard({
                 <AlertCircle className="w-3 h-3 mr-1" />
                 Failed
               </span>
+            ) : customer.status === "current" ? (
+              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-blue-50 text-blue-700 border border-blue-200">
+                <ShieldCheck className="w-3 h-3 mr-1" />
+                Within 30d
+              </span>
             ) : (
               <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
                 <Clock className="w-3 h-3 mr-1" />
-                Unsent
+                Unsent (&gt;30d)
               </span>
             )}
           </div>
@@ -110,8 +116,18 @@ export function CustomerCard({
 
         {/* Audit Cycle Reason / Last Sent Indicator */}
         {customer.reason && !customer.is_delivered && (
-          <div className="mt-2.5 px-2.5 py-1 rounded-lg bg-amber-50/90 border border-amber-200 text-[11px] text-amber-900 flex items-center space-x-1.5">
-            <Clock className="w-3 h-3 text-amber-600 flex-shrink-0" />
+          <div
+            className={`mt-2.5 px-2.5 py-1 rounded-lg border text-[11px] flex items-center space-x-1.5 ${
+              customer.status === "current"
+                ? "bg-blue-50/90 border-blue-200 text-blue-900"
+                : "bg-amber-50/90 border-amber-200 text-amber-900"
+            }`}
+          >
+            {customer.status === "current" ? (
+              <ShieldCheck className="w-3 h-3 text-blue-600 flex-shrink-0" />
+            ) : (
+              <Clock className="w-3 h-3 text-amber-600 flex-shrink-0" />
+            )}
             <span className="font-medium truncate">{customer.reason}</span>
           </div>
         )}

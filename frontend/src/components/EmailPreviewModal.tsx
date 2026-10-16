@@ -85,15 +85,20 @@ export function EmailPreviewModal({
 
             {/* EMAIL BODY CONTENT */}
             <div className="text-slate-700 leading-relaxed space-y-3 text-[13px]">
-              {/* Alert Banner for Overdue / Urgent */}
-              {template === "urgent_supply_hold" && (
-                <div className="bg-rose-50 border-l-4 border-rose-600 p-3 rounded text-rose-800 font-bold text-xs">
-                  URGENT NOTICE: Overdue Balance Significantly Exceeding Agreed Credit Period
-                </div>
-              )}
-              {template === "credit_exceeded" && (
-                <div className="bg-amber-50 border-l-4 border-amber-600 p-3 rounded text-amber-800 font-bold text-xs">
-                  NOTICE: Payment Past Due Credit Terms
+              {/* Alert Banner for Escalation / Urgent Notice */}
+              {tmpl.urgentNotice && (
+                <div
+                  className={`p-3 rounded font-bold text-xs border-l-4 ${
+                    template === "urgent_supply_hold"
+                      ? "bg-rose-50 border-rose-600 text-rose-800"
+                      : template === "urgent_payment"
+                      ? "bg-orange-50 border-orange-600 text-orange-800"
+                      : template === "pending_payment"
+                      ? "bg-sky-50 border-sky-600 text-sky-800"
+                      : "bg-amber-50 border-amber-600 text-amber-800"
+                  }`}
+                >
+                  {tmpl.urgentNotice}
                 </div>
               )}
 

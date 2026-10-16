@@ -21,7 +21,8 @@ async function handleResponse<T>(res: Response): Promise<T> {
 export async function fetchAuditData(
   minBalance: number = 0.01,
   date?: string,
-  period: string = "this_month"
+  period: string = "this_month",
+  minInvoiceAgeDays: number = 30
 ): Promise<AuditResponse> {
   const params = new URLSearchParams();
   if (minBalance) params.append("min_balance", minBalance.toString());
@@ -29,6 +30,9 @@ export async function fetchAuditData(
     params.append("date", date);
   } else if (period) {
     params.append("period", period);
+  }
+  if (minInvoiceAgeDays) {
+    params.append("min_invoice_age_days", minInvoiceAgeDays.toString());
   }
 
   const url = `${API_BASE}/api/v1/emails/audit-outstanding${params.toString() ? `?${params.toString()}` : ""}`;

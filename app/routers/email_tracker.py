@@ -13,11 +13,13 @@ def audit_outstanding_customers(
     min_balance: float = Query(default=0.01, description="Minimum outstanding balance filter in AED"),
     period: Optional[str] = Query(default="this_month", description="Statement audit period: 'this_month', 'today', 'all', or YYYY-MM"),
     date: Optional[str] = Query(default=None, description="Filter by date (YYYY-MM-DD). If provided, overrides period."),
+    min_invoice_age_days: int = Query(default=30, description="Minimum age of oldest unpaid invoice in days to be flagged as unsent"),
 ):
     """
     **Primary Verification Endpoint for Obaid Gases LLC:**
     Audits customers from the 'Outstanding' screen (`partner.outstanding`).
     Defaults to the current month's statement delivery cycle.
+    Flags accounts as 'unsent' only if they have invoices older than min_invoice_age_days (30 days).
     """
     target = (
         date.strip()
@@ -29,6 +31,7 @@ def audit_outstanding_customers(
         return email_tracker_service.audit_partner_outstanding_emails(
             min_balance=balance_val,
             target_date=target,
+            min_invoice_age_days=min_invoice_age_days,
         )
     except Exception as e:
         logger.error(f"Error auditing outstanding customers: {e}")
@@ -101,8 +104,10 @@ def check_all_emails_sent(
 def list_reminder_templates():
     """
     Returns the pre-configured reminder levels tailored for credit delay escalation:
-    - `standard`: Normal statement reminder
+    - `standard`: Normal statement review request
+    - `pending_payment`: Friendly payment reminder for pending dues
     - `credit_exceeded`: Firm notice for invoices exceeding agreed credit terms
+    - `urgent_payment`: Urgent notice requesting immediate settlement of past-due balances
     - `urgent_supply_hold`: Critical escalation notice warning of gas supply suspension
     """
     return {
@@ -120,7 +125,7 @@ def send_customized_statement(
     Dispatches a Statement of Account with an updated body tailored to the customer's payment delay.
     
     Options:
-    - `reminder_level`: 'credit_exceeded', 'urgent_supply_hold', or 'standard'
+    - `reminder_level`: 'standard', 'pending_payment', 'credit_exceeded', 'urgent_payment', or 'urgent_supply_hold'
     - `custom_subject`: Optional subject line override
     - `custom_note`: Special message from Accounts to inject into the email
     - `recipient_email_override`: Optional recipient override

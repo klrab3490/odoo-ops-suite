@@ -12,29 +12,22 @@ interface InvoicesModalProps {
 }
 
 export function InvoicesModal({ outstandingId, onClose, onError }: InvoicesModalProps) {
-  const [data, setData] = useState<CustomerDetailResponse | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
+  const [fetchedData, setFetchedData] = useState<CustomerDetailResponse | null>(null);
 
   useEffect(() => {
-    if (!outstandingId) {
-      setData(null);
-      return;
-    }
+    if (!outstandingId) return;
 
     let isMounted = true;
-    setIsLoading(true);
 
     fetchCustomerOutstandingLines(outstandingId)
       .then((res) => {
         if (isMounted) {
-          setData(res);
-          setIsLoading(false);
+          setFetchedData(res);
         }
       })
       .catch((err) => {
         if (isMounted) {
           onError("Failed to fetch customer invoices: " + err.message);
-          setIsLoading(false);
         }
       });
 
@@ -44,6 +37,9 @@ export function InvoicesModal({ outstandingId, onClose, onError }: InvoicesModal
   }, [outstandingId, onError]);
 
   if (!outstandingId) return null;
+
+  const data = fetchedData?.outstanding_id === outstandingId ? fetchedData : null;
+  const isLoading = !data;
 
   return (
     <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">

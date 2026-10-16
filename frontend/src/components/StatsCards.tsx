@@ -24,7 +24,7 @@ export function StatsCards({ summary, customers, isLoading }: StatsCardsProps) {
   const unsentCount =
     summary?.not_sent_count ??
     summary?.unsent_count ??
-    customers.filter((c) => !c.is_delivered && c.email).length;
+    customers.filter((c) => c.status === "unsent" && c.email).length;
 
   const missingEmailCount =
     summary?.missing_email_count ??
@@ -118,7 +118,7 @@ export function StatsCards({ summary, customers, isLoading }: StatsCardsProps) {
       <div className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-xs flex items-center justify-between hover:shadow-md transition">
         <div>
           <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-            Unsent Statements
+            Unsent Statements (&gt; 30d)
           </p>
           <div className="flex items-baseline space-x-2 mt-1">
             <span className="text-2xl font-bold font-mono text-amber-700">
@@ -131,7 +131,7 @@ export function StatsCards({ summary, customers, isLoading }: StatsCardsProps) {
             )}
           </div>
           <p className="text-xs text-amber-800/80 font-medium mt-1">
-            {isLoading ? "--" : `${unsentCount} pending dispatch`} &bull; {isLoading ? "--" : `${missingEmailCount} missing email`}
+            {isLoading ? "--" : `${unsentCount} pending (>30d)`} &bull; {isLoading ? "--" : `${missingEmailCount} missing email`}
           </p>
         </div>
         <div className="w-12 h-12 bg-amber-50 rounded-2xl flex items-center justify-center text-amber-600 border border-amber-200 flex-shrink-0">

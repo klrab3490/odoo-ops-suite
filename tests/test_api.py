@@ -194,6 +194,94 @@ class TestOdooAPI(unittest.TestCase):
         self.assertIn("Rahul A B", args[3]["email_values"]["body_html"])
         self.assertIn("https://www.obaidgases.com", args[3]["email_values"]["body_html"])
 
+    def test_reminder_templates_endpoint(self):
+        response = self.client.get("/api/v1/emails/reminder-templates")
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertIn("available_levels", data)
+        levels = data["available_levels"]
+        self.assertIn("standard", levels)
+        self.assertIn("pending_payment", levels)
+        self.assertIn("credit_exceeded", levels)
+        self.assertIn("urgent_payment", levels)
+        self.assertIn("urgent_supply_hold", levels)
+
+        templates = data["templates"]
+        self.assertEqual(templates["pending_payment"]["template_id"], 31)
+        self.assertEqual(templates["urgent_payment"]["template_id"], 30)
+        self.assertIn("Urgent Payment Reminder", templates["urgent_payment"]["name"])
+        self.assertIn("Pending Payment Reminder", templates["pending_payment"]["name"])
+
+    def test_email_tracker_service_send_urgent_payment_statement(self):
+        from app.odoo.email_tracker import EmailTrackerService
+        mock_odoo = MagicMock()
+        mock_odoo.search_read.side_effect = [
+            # 1. partner.outstanding record
+            [{
+                "id": 5,
+                "name": "Ajman Hotel Group F.Z.E",
+                "partner_id": [101, "Ajman Hotel Group"],
+                "email": "ap@hotelajman.com",
+                "outstanding_amount": 3500.0,
+                "overdue_amount": 3500.0,
+            }],
+            # 2. template check for template_id 30
+            [{"id": 30}],
+        ]
+        mock_odoo.execute_kw.return_value = 65432
+
+        service = EmailTrackerService(client=mock_odoo)
+        result = service.send_customized_statement_email(
+            outstanding_id=5,
+            reminder_level="urgent_payment",
+            custom_note="Urgent clearance required.",
+        )
+
+        self.assertEqual(result["status"], "sent")
+        self.assertEqual(result["mail_id"], 65432)
+        mock_odoo.execute_kw.assert_called_once()
+        args, kwargs = mock_odoo.execute_kw.call_args
+        self.assertEqual(args[0], "mail.template")
+        self.assertEqual(args[1], "send_mail")
+        self.assertEqual(args[2], [30, 5])
+        self.assertIn("URGENT REMINDER: Immediate Payment Required for Overdue Invoices", args[3]["email_values"]["body_html"])
+        self.assertIn("Urgent Payment Reminder", args[3]["email_values"]["subject"])
+
+    def test_email_tracker_service_send_pending_payment_statement(self):
+        from app.odoo.email_tracker import EmailTrackerService
+        mock_odoo = MagicMock()
+        mock_odoo.search_read.side_effect = [
+            # 1. partner.outstanding record
+            [{
+                "id": 5,
+                "name": "Ajman Hotel Group F.Z.E",
+                "partner_id": [101, "Ajman Hotel Group"],
+                "email": "ap@hotelajman.com",
+                "outstanding_amount": 1200.0,
+                "overdue_amount": 0.0,
+            }],
+            # 2. template check for template_id 31
+            [{"id": 31}],
+        ]
+        mock_odoo.execute_kw.return_value = 76543
+
+        service = EmailTrackerService(client=mock_odoo)
+        result = service.send_customized_statement_email(
+            outstanding_id=5,
+            reminder_level="pending_payment",
+            custom_note="Kindly process payment.",
+        )
+
+        self.assertEqual(result["status"], "sent")
+        self.assertEqual(result["mail_id"], 76543)
+        mock_odoo.execute_kw.assert_called_once()
+        args, kwargs = mock_odoo.execute_kw.call_args
+        self.assertEqual(args[0], "mail.template")
+        self.assertEqual(args[1], "send_mail")
+        self.assertEqual(args[2], [31, 5])
+        self.assertIn("REMINDER: Pending Invoices Due for Settlement", args[3]["email_values"]["body_html"])
+        self.assertIn("Payment Reminder – Pending Invoices", args[3]["email_values"]["subject"])
+
     def test_customer_outstanding_lines_monthly_breakdown(self):
         from app.odoo.email_tracker import EmailTrackerService
         mock_odoo = MagicMock()
@@ -349,6 +437,79 @@ class TestOdooAPI(unittest.TestCase):
             result = client.execute_kw("res.partner", "search_read", [[]])
             self.assertEqual(result, [{"id": 1, "name": "Success"}])
 
+    def test_audit_invoice_age_filtering(self):
+        from app.odoo.email_tracker import EmailTrackerService
+        mock_odoo = MagicMock()
+        # 1. search_read for partner.outstanding
+        # 2. search_read for mail.message
+        # 3. search_read for partner.outstanding.line
+        mock_odoo.search_read.side_effect = [
+            # partner.outstanding: 2 customers
+            [
+                {
+                    "id": 1,
+                    "name": "Customer With Old Invoice",
+                    "partner_id": [101, "Old Cust"],
+                    "email": "old@example.com",
+                    "mobile": "0501111111",
+                    "original_amount": 1000.0,
+                    "outstanding_amount": 1000.0,
+                    "due_amount": 1000.0,
+                    "overdue_amount": 1000.0,
+                    "outstanding_lines": [10],
+                },
+                {
+                    "id": 2,
+                    "name": "Customer With Recent Invoice",
+                    "partner_id": [102, "New Cust"],
+                    "email": "new@example.com",
+                    "mobile": "0502222222",
+                    "original_amount": 500.0,
+                    "outstanding_amount": 500.0,
+                    "due_amount": 500.0,
+                    "overdue_amount": 0.0,
+                    "outstanding_lines": [20],
+                },
+            ],
+            # mail.message: no emails sent this month
+            [],
+            # partner.outstanding.line: line 10 is 45 days old, line 20 is 5 days old
+            [
+                {
+                    "id": 10,
+                    "name": "INV/001",
+                    "date": "2026-08-30",
+                    "due_date": "2026-09-30",
+                    "days": -14,
+                    "invoice_amount": 1000.0,
+                    "outstanding_amount": 1000.0,
+                },
+                {
+                    "id": 20,
+                    "name": "INV/002",
+                    "date": "2026-10-09",
+                    "due_date": "2026-11-09",
+                    "days": 26,
+                    "invoice_amount": 500.0,
+                    "outstanding_amount": 500.0,
+                },
+            ],
+        ]
+
+        service = EmailTrackerService(client=mock_odoo)
+        audit = service.audit_partner_outstanding_emails(min_balance=0.01, min_invoice_age_days=30)
+
+        # Customer 1 has invoice > 30 days old -> in not_sent_customers (Unsent)
+        self.assertEqual(len(audit["not_sent_customers"]), 1)
+        self.assertEqual(audit["not_sent_customers"][0]["outstanding_id"], 1)
+        self.assertEqual(audit["not_sent_customers"][0]["status"], "unsent")
+        self.assertTrue(audit["not_sent_customers"][0]["has_invoice_over_30_days"])
+
+        # Customer 2 has invoice <= 30 days old -> in current_customers (Within terms)
+        self.assertEqual(len(audit["current_customers"]), 1)
+        self.assertEqual(audit["current_customers"][0]["outstanding_id"], 2)
+        self.assertEqual(audit["current_customers"][0]["status"], "current")
+        self.assertFalse(audit["current_customers"][0]["has_invoice_over_30_days"])
 
 
 if __name__ == "__main__":

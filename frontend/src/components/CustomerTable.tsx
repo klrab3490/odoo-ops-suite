@@ -6,9 +6,6 @@ import {
   Search,
   Send,
   Loader2,
-  Calendar,
-  Eye,
-  FileText,
   AlertCircle,
   LayoutGrid,
   Table as TableIcon,
@@ -56,7 +53,11 @@ export function CustomerTable({
 
   // Dynamic status counts
   const unsentCount = useMemo(
-    () => customers.filter((c) => !c.is_delivered && Boolean(c.email)).length,
+    () => customers.filter((c) => c.status === "unsent" && Boolean(c.email)).length,
+    [customers]
+  );
+  const currentCount = useMemo(
+    () => customers.filter((c) => c.status === "current").length,
     [customers]
   );
   const overdueCount = useMemo(
@@ -82,7 +83,9 @@ export function CustomerTable({
         if (statusFilter === "overdue") {
           matchesStatus = (c.overdue_amount || 0) > 0;
         } else if (statusFilter === "unsent") {
-          matchesStatus = !c.is_delivered && Boolean(c.email);
+          matchesStatus = c.status === "unsent" && Boolean(c.email);
+        } else if (statusFilter === "current") {
+          matchesStatus = c.status === "current";
         } else if (statusFilter === "delivered") {
           matchesStatus = c.is_delivered;
         } else if (statusFilter === "no-email") {
@@ -94,9 +97,9 @@ export function CustomerTable({
         return matchesSearch && matchesStatus;
       })
       .sort((a, b) => {
-        // Always place unsent customers at the top
-        const aUnsent = !a.is_delivered && Boolean(a.email) ? 1 : 0;
-        const bUnsent = !b.is_delivered && Boolean(b.email) ? 1 : 0;
+        // Always place unsent (> 30 days) customers at the top
+        const aUnsent = a.status === "unsent" && Boolean(a.email) ? 1 : 0;
+        const bUnsent = b.status === "unsent" && Boolean(b.email) ? 1 : 0;
         if (aUnsent !== bUnsent) return bUnsent - aUnsent;
         return (b.outstanding_balance || 0) - (a.outstanding_balance || 0);
       });
@@ -108,7 +111,7 @@ export function CustomerTable({
     const others: CustomerAuditItem[] = [];
 
     filteredCustomers.forEach((c) => {
-      if (!c.is_delivered && Boolean(c.email)) {
+      if (c.status === "unsent" && Boolean(c.email)) {
         unsent.push(c);
       } else {
         others.push(c);
@@ -195,7 +198,18 @@ export function CustomerTable({
               }`}
             >
               {unsentCount > 0 && <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />}
-              <span>Unsent ({unsentCount})</span>
+              <span>Unsent &gt; 30d ({unsentCount})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setStatusFilter("current")}
+              className={`px-2.5 py-1 rounded-lg font-medium transition ${
+                statusFilter === "current"
+                  ? "bg-blue-600 text-white font-bold shadow-2xs"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              Within 30d ({currentCount})
             </button>
             <button
               type="button"
@@ -229,7 +243,8 @@ export function CustomerTable({
           >
             <option value="all">More Filters...</option>
             <option value="all">Show All Accounts</option>
-            <option value="unsent">Unsent Only ({unsentCount})</option>
+            <option value="unsent">Unsent &gt; 30 Days Only ({unsentCount})</option>
+            <option value="current">Within 30-Day Terms ({currentCount})</option>
             <option value="overdue">Overdue Only ({overdueCount})</option>
             <option value="delivered">Delivered Only ({deliveredCount})</option>
             <option value="no-email">Missing Email Only</option>
@@ -357,13 +372,13 @@ export function CustomerTable({
                   </span>
                   <div>
                     <h3 className="text-sm font-bold text-amber-950 uppercase tracking-wide flex items-center space-x-2">
-                      <span>Unsent Customers ({unsentCustomers.length})</span>
+                      <span>Unsent (&gt; 30 Days Old) ({unsentCustomers.length})</span>
                       <span className="text-[10px] font-bold uppercase tracking-wider text-amber-800 bg-amber-200/90 px-2 py-0.5 rounded-full border border-amber-300">
                         Needs Dispatch
                       </span>
                     </h3>
                     <p className="text-[11px] text-amber-700 mt-0.5">
-                      Accounts with open balances that have not received an SOA for {periodLabel || "this month"}.
+                      Accounts with invoices older than 30 days that have not received an SOA for {periodLabel || "this month"}.
                     </p>
                   </div>
                 </div>
@@ -445,8 +460,8 @@ export function CustomerTable({
             <div className="bg-amber-50 border border-amber-200 px-4 py-2.5 rounded-xl flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900">
               <div className="flex items-center space-x-2">
                 <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
-                <span className="font-bold">Unsent Customers ({unsentCustomers.length}) at top:</span>
-                <span className="text-amber-700">Prioritized as top rows for rapid dispatch.</span>
+                <span className="font-bold">Unsent (&gt; 30 Days Old) ({unsentCustomers.length}) at top:</span>
+                <span className="text-amber-700">Accounts with open invoices &gt; 30 days old awaiting statement dispatch.</span>
               </div>
               <button
                 type="button"
@@ -550,14 +565,25 @@ export function CustomerTable({
                         <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-rose-100 text-rose-800 border border-rose-300">
                           No Email
                         </span>
+                      ) : c.status === "current" ? (
+                        <div className="flex flex-col items-center">
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-blue-100 text-blue-800 border border-blue-300">
+                            Within 30d
+                          </span>
+                          {typeof c.oldest_invoice_age_days === "number" && c.oldest_invoice_age_days > 0 ? (
+                            <span className="text-[9px] text-blue-700 font-mono mt-0.5">
+                              Age: {c.oldest_invoice_age_days}d
+                            </span>
+                          ) : null}
+                        </div>
                       ) : (
                         <div className="flex flex-col items-center">
                           <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-100 text-amber-800 border border-amber-300">
-                            Unsent
+                            Unsent (&gt;30d)
                           </span>
-                          {c.last_email_date && (
-                            <span className="text-[9px] text-amber-700 font-mono mt-0.5">
-                              Prior: {c.last_email_date.split(" ")[0]}
+                          {typeof c.oldest_invoice_age_days === "number" && c.oldest_invoice_age_days > 0 && (
+                            <span className="text-[9px] text-amber-800 font-mono font-bold mt-0.5">
+                              Age: {c.oldest_invoice_age_days}d
                             </span>
                           )}
                         </div>

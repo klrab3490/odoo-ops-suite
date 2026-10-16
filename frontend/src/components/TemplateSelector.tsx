@@ -35,8 +35,8 @@ export function TemplateSelector({
         </span>
       </div>
 
-      {/* 3 Tiered Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+      {/* Escalation Tiered Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3.5">
         {templates.map((tmpl) => {
           const isSelected = selectedTemplate === tmpl.id;
           let borderColor = "border-slate-200 hover:border-slate-300";
@@ -46,9 +46,15 @@ export function TemplateSelector({
             if (tmpl.id === "urgent_supply_hold") {
               borderColor = "border-rose-600 ring-2 ring-rose-600/20";
               bgColor = "bg-rose-50/30";
+            } else if (tmpl.id === "urgent_payment") {
+              borderColor = "border-orange-600 ring-2 ring-orange-600/20";
+              bgColor = "bg-orange-50/30";
             } else if (tmpl.id === "credit_exceeded") {
               borderColor = "border-amber-600 ring-2 ring-amber-600/20";
               bgColor = "bg-amber-50/30";
+            } else if (tmpl.id === "pending_payment") {
+              borderColor = "border-sky-600 ring-2 ring-sky-600/20";
+              bgColor = "bg-sky-50/30";
             } else {
               borderColor = "border-teal-600 ring-2 ring-teal-600/20";
               bgColor = "bg-teal-50/30";
@@ -73,7 +79,17 @@ export function TemplateSelector({
                   value={tmpl.id}
                   checked={isSelected}
                   onChange={() => onSelectTemplate(tmpl.id)}
-                  className="text-teal-600 focus:ring-teal-500 h-4 w-4"
+                  className={`h-4 w-4 ${
+                    tmpl.id === "urgent_supply_hold"
+                      ? "text-rose-600 focus:ring-rose-500"
+                      : tmpl.id === "urgent_payment"
+                      ? "text-orange-600 focus:ring-orange-500"
+                      : tmpl.id === "credit_exceeded"
+                      ? "text-amber-600 focus:ring-amber-500"
+                      : tmpl.id === "pending_payment"
+                      ? "text-sky-600 focus:ring-sky-500"
+                      : "text-teal-600 focus:ring-teal-500"
+                  }`}
                 />
               </div>
               <span className="font-bold text-slate-900 text-sm">{tmpl.name}</span>

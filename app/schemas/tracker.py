@@ -59,7 +59,16 @@ class SOADeliveryAuditReport(BaseModel):
 
 class SendCustomizedStatementRequest(BaseModel):
     outstanding_id: int = Field(..., description="ID in partner.outstanding model (e.g. 5 for Ajman Hotel)")
-    reminder_level: Literal["standard", "credit_exceeded", "urgent_supply_hold", "custom"] = Field(
+    reminder_level: Literal[
+        "standard",
+        "pending_payment",
+        "pending_payment_reminder",
+        "credit_exceeded",
+        "urgent_payment",
+        "urgent_payment_reminder",
+        "urgent_supply_hold",
+        "custom",
+    ] = Field(
         default="credit_exceeded",
         description="Template level to use based on credit delay"
     )

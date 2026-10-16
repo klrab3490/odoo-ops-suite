@@ -2,18 +2,6 @@ import { NextRequest, NextResponse } from "next/server";
 import fs from "fs";
 import path from "path";
 
-// Auto-detect backend port from root .env if not explicitly set
-let detectedPort = "9000";
-try {
-  const rootEnvPath = path.resolve(process.cwd(), "../.env");
-  if (fs.existsSync(rootEnvPath)) {
-    const content = fs.readFileSync(rootEnvPath, "utf-8");
-    const match = content.match(/^PORT\s*=\s*(\d+)/m);
-    if (match) detectedPort = match[1];
-  }
-} catch {
-  // fallback default
-}
 
 export function getBackendBase(): string {
   if (process.env.BACKEND_URL) {
@@ -81,7 +69,8 @@ function buildBackendUrl(path: string, queryParams?: Record<string, string | str
 }
 
 function getSetCookieHeaders(headers: Headers): string[] {
-  return (headers as any).getSetCookie?.() ?? [];
+  const headersWithCookies = headers as Headers & { getSetCookie?: () => string[] };
+  return typeof headersWithCookies.getSetCookie === "function" ? headersWithCookies.getSetCookie() : [];
 }
 
 // ─── Core proxy ───────────────────────────────────────────────────────────────

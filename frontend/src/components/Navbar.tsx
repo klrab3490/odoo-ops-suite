@@ -44,10 +44,34 @@ export function Navbar({
   }, []);
 
   useEffect(() => {
-    loadHealth();
-    const interval = setInterval(loadHealth, 60000);
-    return () => clearInterval(interval);
-  }, [loadHealth]);
+    let isMounted = true;
+
+    async function syncHealth() {
+      try {
+        const data = await checkBackendHealth();
+        if (isMounted) setHealth(data);
+      } catch (err: unknown) {
+        if (isMounted) {
+          setHealth({
+            status: "offline",
+            odoo: {
+              status: "disconnected",
+              error: err instanceof Error ? err.message : String(err),
+            },
+          });
+        }
+      } finally {
+        if (isMounted) setIsCheckingHealth(false);
+      }
+    }
+
+    syncHealth();
+    const interval = setInterval(syncHealth, 60000);
+    return () => {
+      isMounted = false;
+      clearInterval(interval);
+    };
+  }, []);
 
   const handleRefreshClick = () => {
     loadHealth();

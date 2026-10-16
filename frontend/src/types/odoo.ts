@@ -10,13 +10,16 @@ export interface CustomerAuditItem {
   invoice_count?: number;
   invoices_count?: number;
   is_delivered: boolean;
-  status: "delivered" | "unsent" | "failed";
+  status: "delivered" | "unsent" | "failed" | "current";
   error_reason?: string | null;
   reason?: string | null;
   failure_reason?: string | null;
   last_email_date?: string | null;
   last_message_date?: string | null;
   last_message_subject?: string | null;
+  oldest_invoice_date?: string | null;
+  oldest_invoice_age_days?: number | null;
+  has_invoice_over_30_days?: boolean;
 }
 
 export interface AuditSummary {
@@ -24,6 +27,7 @@ export interface AuditSummary {
   successfully_delivered_count?: number;
   failed_bounced_count?: number;
   not_sent_count?: number;
+  current_within_terms_count?: number;
   delivery_rate_percentage?: number;
   total_customers?: number;
   delivered_count?: number;
@@ -39,12 +43,14 @@ export interface AuditResponse {
   target_date?: string;
   period?: string;
   period_label?: string;
+  min_invoice_age_days?: number;
   all_emails_sent: boolean;
   status_verdict: string;
   summary: AuditSummary;
   delivered_customers: CustomerAuditItem[];
   failed_customers: CustomerAuditItem[];
   not_sent_customers: CustomerAuditItem[];
+  current_customers?: CustomerAuditItem[];
 }
 
 export interface InvoiceItem {
@@ -81,7 +87,12 @@ export interface CustomerDetailResponse {
   monthly_breakdown: MonthlyBreakdownItem[];
 }
 
-export type ReminderLevel = "standard" | "credit_exceeded" | "urgent_supply_hold";
+export type ReminderLevel =
+  | "standard"
+  | "pending_payment"
+  | "credit_exceeded"
+  | "urgent_payment"
+  | "urgent_supply_hold";
 
 export interface ReminderTemplateInfo {
   id: ReminderLevel;

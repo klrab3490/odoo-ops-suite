@@ -7,7 +7,6 @@ import {
   Loader2,
   Search,
   Check,
-  AlertTriangle,
   Building2,
   Calendar,
 } from "lucide-react";
@@ -29,10 +28,12 @@ export function MonthlyBreakdownPanel({
   onSelectForSOA,
   onError,
 }: MonthlyBreakdownPanelProps) {
-  const [detail, setDetail] = useState<CustomerDetailResponse | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
+  const [fetchedDetail, setFetchedDetail] = useState<CustomerDetailResponse | null>(null);
   const [searchTerm, setSearchTerm] = useState("");
   const [filterMode, setFilterMode] = useState<"all" | "overdue" | "top">("all");
+
+  const detail = fetchedDetail?.outstanding_id === selectedCustomerId ? fetchedDetail : null;
+  const isLoading = Boolean(selectedCustomerId) && !detail;
 
   // Auto-select first company with balance if none selected initially
   useEffect(() => {
@@ -43,25 +44,19 @@ export function MonthlyBreakdownPanel({
 
   // Fetch breakdown when selectedCustomerId changes
   useEffect(() => {
-    if (!selectedCustomerId) {
-      setDetail(null);
-      return;
-    }
+    if (!selectedCustomerId) return;
 
     let isMounted = true;
-    setIsLoading(true);
 
     fetchMonthlyPending(selectedCustomerId)
       .then((data) => {
         if (isMounted) {
-          setDetail(data);
-          setIsLoading(false);
+          setFetchedDetail(data);
         }
       })
       .catch((err) => {
         if (isMounted) {
           onError("Failed to fetch monthly breakdown: " + err.message);
-          setIsLoading(false);
         }
       });
 
