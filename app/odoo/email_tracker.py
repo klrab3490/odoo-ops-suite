@@ -1,9 +1,18 @@
 import logging
+import re
 from datetime import date, datetime
 from typing import List, Optional, Dict, Any, Literal
 from app.odoo.client import OdooClient, odoo_client
 
 logger = logging.getLogger("odoo.email_tracker")
+
+
+def _same_email_set(a: Optional[str], b: Optional[str]) -> bool:
+    """True when two Odoo email strings ('x@a.com;y@b.com') contain the same addresses."""
+    def split(value: Optional[str]) -> set:
+        return {e.strip().lower() for e in re.split(r"[;,\s]+", value or "") if "@" in e}
+    left, right = split(a), split(b)
+    return bool(left) and left == right
 
 # Pre-defined email templates tailored to credit delay levels
 REMINDER_TEMPLATES = {
@@ -492,14 +501,26 @@ class EmailTrackerService:
         email_values: Dict[str, Any] = {
             "subject": subject,
             "body_html": body_html,
-            "email_to": recipient,
-            "reply_to": "obaidgases@gmail.com",
+            "reply_to": "finance@obaidgases.com",
             "auto_delete": False,
         }
 
+        # Address the customer exactly once. Odoo sends one copy to `email_to` and another
+        # to every partner in `recipient_ids`, so setting both (or leaving template 25's
+        # partner_to in place) delivers duplicate emails. Prefer the partner when its email
+        # matches, since that keeps per-recipient mail.notification tracking for the audit.
         partner_ref_id = rec["partner_id"][0] if rec.get("partner_id") else None
+        partner_email = None
         if partner_ref_id:
-            email_values["recipient_ids"] = [(4, partner_ref_id)]
+            partners = self.odoo.search_read("res.partner", [("id", "=", partner_ref_id)], ["email"], limit=1)
+            partner_email = partners[0].get("email") if partners else None
+
+        if partner_ref_id and _same_email_set(partner_email, recipient):
+            email_values["email_to"] = False
+            email_values["recipient_ids"] = [(6, 0, [partner_ref_id])]
+        else:
+            email_values["email_to"] = recipient
+            email_values["recipient_ids"] = [(5, 0, 0)]
 
         logger.info(
             f"Sending SOA email for '{rec['name']}' (Outstanding ID: {outstanding_id}) "
@@ -559,7 +580,7 @@ class EmailTrackerService:
                 "subject": cfg["subject"],
                 "body_html": sample_body,
                 "partner_to": "{{ object.partner_id.id }}",
-                "reply_to": "obaidgases@gmail.com",
+                "reply_to": "finance@obaidgases.com",
                 "report_template_ids": [(6, 0, report_template_ids)],
                 "auto_delete": False,
             }
