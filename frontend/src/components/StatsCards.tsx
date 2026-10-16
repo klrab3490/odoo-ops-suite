@@ -1,13 +1,38 @@
 "use client";
 
 import React from "react";
-import { Wallet, AlertOctagon, CheckCircle2, Clock } from "lucide-react";
 import { AuditSummary, CustomerAuditItem } from "@/types/odoo";
+import { formatAmount } from "@/lib/format";
 
 interface StatsCardsProps {
   summary: AuditSummary | null;
   customers: CustomerAuditItem[];
   isLoading: boolean;
+}
+
+function Skeleton({ className = "" }: { className?: string }) {
+  return <span className={`block rounded-md bg-slate-200/70 animate-pulse ${className}`} />;
+}
+
+function Tile({
+  label,
+  accent,
+  children,
+  footer,
+}: {
+  label: string;
+  accent?: string;
+  children: React.ReactNode;
+  footer: React.ReactNode;
+}) {
+  return (
+    <div className="relative bg-white rounded-xl ring-1 ring-slate-200/80 shadow-[0_1px_2px_rgb(15_23_42/0.04)] px-5 pt-4 pb-4 overflow-hidden">
+      {accent && <span className={`absolute left-0 top-4 bottom-4 w-[3px] rounded-r-full ${accent}`} />}
+      <p className="text-[12.5px] font-medium text-slate-500">{label}</p>
+      <div className="mt-1.5 min-h-[34px] flex items-baseline gap-2">{children}</div>
+      <div className="mt-2 text-[12.5px] text-slate-500">{footer}</div>
+    </div>
+  );
 }
 
 export function StatsCards({ summary, customers, isLoading }: StatsCardsProps) {
@@ -44,100 +69,129 @@ export function StatsCards({ summary, customers, isLoading }: StatsCardsProps) {
     summary?.delivery_rate_percentage ??
     (totalCustomers > 0 ? Math.round((deliveredCount / totalCustomers) * 100) : 0);
 
+  const overdueShare = totalOutstanding > 0 ? (totalOverdue / totalOutstanding) * 100 : 0;
+
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-      {/* 1. Total to Collect */}
-      <div className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-xs flex items-center justify-between hover:shadow-md transition">
-        <div>
-          <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-            Total to Collect
-          </p>
-          <p className="text-2xl font-bold font-mono text-slate-900 mt-1">
-            {isLoading
-              ? "AED ..."
-              : `AED ${totalOutstanding.toLocaleString("en-US", {
-                  minimumFractionDigits: 2,
-                })}`}
-          </p>
-          <div className="flex items-center space-x-1.5 text-xs text-slate-500 mt-1">
-            <span className="font-bold text-slate-800">{isLoading ? "--" : totalCustomers}</span>
-            <span>companies on credit</span>
-          </div>
-        </div>
-        <div className="w-12 h-12 bg-teal-50 rounded-2xl flex items-center justify-center text-teal-600 border border-teal-100 flex-shrink-0">
-          <Wallet className="w-6 h-6" />
-        </div>
-      </div>
-
-      {/* 2. Overdue Past Credit */}
-      <div className="bg-white p-5 rounded-2xl border border-rose-200 bg-rose-50/25 shadow-xs flex items-center justify-between hover:shadow-md transition">
-        <div>
-          <p className="text-[11px] font-bold text-rose-700 uppercase tracking-wider">
-            Overdue Past Terms
-          </p>
-          <p className="text-2xl font-bold font-mono text-rose-700 mt-1">
-            {isLoading
-              ? "AED ..."
-              : `AED ${totalOverdue.toLocaleString("en-US", {
-                  minimumFractionDigits: 2,
-                })}`}
-          </p>
-          <p className="text-xs text-rose-600 font-medium mt-1">
-            <span className="font-bold">{isLoading ? "--" : overdueCount}</span> accounts past agreed terms
-          </p>
-        </div>
-        <div className="w-12 h-12 bg-rose-100/80 rounded-2xl flex items-center justify-center text-rose-600 border border-rose-200 flex-shrink-0">
-          <AlertOctagon className="w-6 h-6" />
-        </div>
-      </div>
-
-      {/* 3. Delivery Rate */}
-      <div className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-xs flex items-center justify-between hover:shadow-md transition">
-        <div>
-          <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-            Statements Delivered
-          </p>
-          <div className="flex items-baseline space-x-2 mt-1">
-            <span className="text-2xl font-bold font-mono text-emerald-700">
-              {isLoading ? "--" : deliveredCount}
+    <section aria-label="Summary" className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+      <Tile
+        label="Total to collect"
+        footer={
+          isLoading ? (
+            <Skeleton className="h-3.5 w-32" />
+          ) : (
+            <>
+              <span className="font-medium text-slate-800 tabular">{totalCustomers}</span> companies on credit
+            </>
+          )
+        }
+      >
+        {isLoading ? (
+          <Skeleton className="h-7 w-44" />
+        ) : (
+          <>
+            <span className="text-[13px] font-medium text-slate-400">AED</span>
+            <span className="text-[26px] leading-none font-semibold tracking-tight text-slate-900 tabular">
+              {formatAmount(totalOutstanding)}
             </span>
-            <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
-              {isLoading ? "--%" : `${deliveryRate}%`} rate
-            </span>
-          </div>
-          <p className="text-xs text-slate-500 mt-1">
-            Verified in Odoo chatter &amp; queue
-          </p>
-        </div>
-        <div className="w-12 h-12 bg-emerald-50 rounded-2xl flex items-center justify-center text-emerald-600 border border-emerald-100 flex-shrink-0">
-          <CheckCircle2 className="w-6 h-6" />
-        </div>
-      </div>
+          </>
+        )}
+      </Tile>
 
-      {/* 4. Action Required (Unsent Customers) */}
-      <div className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-xs flex items-center justify-between hover:shadow-md transition">
-        <div>
-          <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-            Unsent Statements (&gt; 30d)
-          </p>
-          <div className="flex items-baseline space-x-2 mt-1">
-            <span className="text-2xl font-bold font-mono text-amber-700">
-              {isLoading ? "--" : unsentCount}
+      <Tile
+        label="Overdue past terms"
+        accent="bg-rose-500"
+        footer={
+          isLoading ? (
+            <Skeleton className="h-3.5 w-40" />
+          ) : (
+            <div className="flex items-center gap-2.5">
+              <div className="h-1 flex-1 rounded-full bg-slate-100 overflow-hidden">
+                <div className="h-full rounded-full bg-rose-500" style={{ width: `${Math.min(overdueShare, 100)}%` }} />
+              </div>
+              <span className="whitespace-nowrap">
+                <span className="font-medium text-rose-700 tabular">{overdueCount}</span> accounts ·{" "}
+                <span className="tabular">{Math.round(overdueShare)}%</span>
+              </span>
+            </div>
+          )
+        }
+      >
+        {isLoading ? (
+          <Skeleton className="h-7 w-40" />
+        ) : (
+          <>
+            <span className="text-[13px] font-medium text-rose-400">AED</span>
+            <span className="text-[26px] leading-none font-semibold tracking-tight text-rose-700 tabular">
+              {formatAmount(totalOverdue)}
+            </span>
+          </>
+        )}
+      </Tile>
+
+      <Tile
+        label="Statements delivered"
+        accent="bg-emerald-500"
+        footer={
+          isLoading ? (
+            <Skeleton className="h-3.5 w-36" />
+          ) : (
+            <div className="flex items-center gap-2.5">
+              <div className="h-1 flex-1 rounded-full bg-slate-100 overflow-hidden">
+                <div className="h-full rounded-full bg-emerald-500" style={{ width: `${Math.min(deliveryRate, 100)}%` }} />
+              </div>
+              <span className="whitespace-nowrap">
+                <span className="font-medium text-emerald-700 tabular">{deliveryRate}%</span> delivery rate
+              </span>
+            </div>
+          )
+        }
+      >
+        {isLoading ? (
+          <Skeleton className="h-7 w-16" />
+        ) : (
+          <>
+            <span className="text-[26px] leading-none font-semibold tracking-tight text-slate-900 tabular">
+              {deliveredCount}
+            </span>
+            <span className="text-[13px] text-slate-400 tabular">of {totalCustomers}</span>
+          </>
+        )}
+      </Tile>
+
+      <Tile
+        label="Unsent statements, over 30 days"
+        accent={unsentCount > 0 ? "bg-amber-500" : undefined}
+        footer={
+          isLoading ? (
+            <Skeleton className="h-3.5 w-36" />
+          ) : missingEmailCount > 0 ? (
+            <>
+              <span className="font-medium text-slate-800 tabular">{missingEmailCount}</span> more have no email in Odoo
+            </>
+          ) : (
+            "Every account has an email on file"
+          )
+        }
+      >
+        {isLoading ? (
+          <Skeleton className="h-7 w-16" />
+        ) : (
+          <>
+            <span
+              className={`text-[26px] leading-none font-semibold tracking-tight tabular ${
+                unsentCount > 0 ? "text-amber-700" : "text-slate-900"
+              }`}
+            >
+              {unsentCount}
             </span>
             {unsentCount > 0 && (
-              <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300">
-                Action Needed
+              <span className="text-[11px] font-medium px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 ring-1 ring-inset ring-amber-600/20">
+                Needs dispatch
               </span>
             )}
-          </div>
-          <p className="text-xs text-amber-800/80 font-medium mt-1">
-            {isLoading ? "--" : `${unsentCount} pending (>30d)`} &bull; {isLoading ? "--" : `${missingEmailCount} missing email`}
-          </p>
-        </div>
-        <div className="w-12 h-12 bg-amber-50 rounded-2xl flex items-center justify-center text-amber-600 border border-amber-200 flex-shrink-0">
-          <Clock className="w-6 h-6" />
-        </div>
-      </div>
-    </div>
+          </>
+        )}
+      </Tile>
+    </section>
   );
 }

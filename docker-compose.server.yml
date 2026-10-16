@@ -1,0 +1,48 @@
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: odoo_api
+    restart: unless-stopped
+    ports:
+      - "${PORT:-9000}:${PORT:-9000}"
+    env_file:
+      - .env
+    environment:
+      - PYTHONUNBUFFERED=1
+      - PORT=${PORT:-9000}
+    volumes:
+      - ./app:/app/app
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request, os; port = os.environ.get('PORT', '9000'); urllib.request.urlopen(f'http://localhost:{port}/api/v1/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  ui:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: odoo_ui
+    restart: unless-stopped
+    ports:
+      - "${UI_PORT:-3004}:3000"
+    environment:
+      - PORT=3000
+      - BACKEND_URL=http://api:${PORT:-9000}
+    depends_on:
+      - api
+
+  ngrok:
+    image: ngrok/ngrok:latest
+    container_name: odoo_ngrok
+    restart: unless-stopped
+    command: ["http", "ui:3000", "--url=${NGROK_DOMAIN:?Set NGROK_DOMAIN in .env}"]
+    environment:
+      - NGROK_AUTHTOKEN=${NGROK_AUTHTOKEN:?Set NGROK_AUTHTOKEN in .env}
+    ports:
+      - "${NGROK_INSPECT_PORT:-4040}:4040"
+    depends_on:
+      - ui

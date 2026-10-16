@@ -1,17 +1,10 @@
 "use client";
 
 import React, { useState, useEffect, useMemo } from "react";
-import {
-  CalendarRange,
-  CheckSquare,
-  Loader2,
-  Search,
-  Check,
-  Building2,
-  Calendar,
-} from "lucide-react";
+import { CalendarRange, CheckSquare, Search, Building2, Calendar } from "lucide-react";
 import { CustomerAuditItem, CustomerDetailResponse } from "@/types/odoo";
 import { fetchMonthlyPending } from "@/lib/api";
+import { formatAmount } from "@/lib/format";
 
 interface MonthlyBreakdownPanelProps {
   customers: CustomerAuditItem[];
@@ -85,303 +78,225 @@ export function MonthlyBreakdownPanel({
     return list;
   }, [customers, searchTerm, filterMode]);
 
-  return (
-    <div className="bg-white p-5 rounded-2xl border border-slate-200/90 shadow-xs space-y-5">
-      {/* Top Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
-        <div className="flex items-center space-x-2.5">
-          <div className="w-8 h-8 bg-indigo-50 rounded-xl flex items-center justify-center text-indigo-600 border border-indigo-100 flex-shrink-0">
-            <CalendarRange className="w-4 h-4" />
-          </div>
-          <div>
-            <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wide">
-              Month-by-Month Dues Breakdown
-            </h2>
-            <p className="text-xs text-slate-500">
-              Select any company card below to view their month-by-month debt distribution
-            </p>
-          </div>
-        </div>
+  const filterOptions = [
+    { id: "all" as const, label: "All", count: customers.length },
+    { id: "overdue" as const, label: "Overdue", count: customers.filter((c) => (c.overdue_amount || 0) > 0).length },
+    { id: "top" as const, label: "Top 12" },
+  ];
 
-        {/* Company Quick Search & Filter Chips */}
-        <div className="flex items-center flex-wrap gap-2">
+  const maxMonthPending = detail
+    ? Math.max(...detail.monthly_breakdown.map((m) => m.total_pending || 0), 1)
+    : 1;
+
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-[320px_minmax(0,1fr)] gap-4 items-start">
+      {/* ─── Company picker ─── */}
+      <aside className="bg-white rounded-xl ring-1 ring-slate-200/80 shadow-[0_1px_2px_rgb(15_23_42/0.04)] lg:sticky lg:top-20 overflow-hidden">
+        <div className="p-3 space-y-2 border-b border-slate-100">
           <div className="relative">
+            <Search className="w-4 h-4 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
             <input
-              type="text"
+              type="search"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Search company..."
-              className="text-xs pl-7 pr-3 py-1.5 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 w-44 sm:w-56 transition"
+              placeholder="Search company"
+              aria-label="Search company"
+              className="w-full text-[13px] pl-8 pr-3 py-2 rounded-lg bg-slate-50 ring-1 ring-inset ring-slate-200 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-600/40 transition"
             />
-            <Search className="w-3.5 h-3.5 absolute left-2 top-2 text-slate-400" />
           </div>
-
-          <div className="flex items-center space-x-1 p-0.5 bg-slate-100 rounded-xl border border-slate-200 text-xs">
-            <button
-              type="button"
-              onClick={() => setFilterMode("all")}
-              className={`px-2.5 py-1 rounded-lg transition ${
-                filterMode === "all"
-                  ? "bg-white text-indigo-700 font-bold shadow-2xs"
-                  : "text-slate-600 hover:text-slate-900"
-              }`}
-            >
-              All ({customers.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setFilterMode("overdue")}
-              className={`px-2.5 py-1 rounded-lg transition ${
-                filterMode === "overdue"
-                  ? "bg-white text-rose-700 font-bold shadow-2xs"
-                  : "text-slate-600 hover:text-slate-900"
-              }`}
-            >
-              Overdue
-            </button>
-            <button
-              type="button"
-              onClick={() => setFilterMode("top")}
-              className={`px-2.5 py-1 rounded-lg transition ${
-                filterMode === "top"
-                  ? "bg-white text-indigo-700 font-bold shadow-2xs"
-                  : "text-slate-600 hover:text-slate-900"
-              }`}
-            >
-              Top 12
-            </button>
+          <div className="flex items-center p-0.5 rounded-lg bg-slate-100" role="group" aria-label="Filter companies">
+            {filterOptions.map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setFilterMode(f.id)}
+                aria-pressed={filterMode === f.id}
+                className={`flex-1 px-2 py-1 rounded-md text-[12.5px] font-medium transition ${
+                  filterMode === f.id
+                    ? "bg-white text-slate-900 shadow-[0_1px_2px_rgb(15_23_42/0.1)]"
+                    : "text-slate-500 hover:text-slate-800"
+                }`}
+              >
+                {f.label}
+                {typeof f.count === "number" && <span className="ml-1 text-slate-400 tabular">{f.count}</span>}
+              </button>
+            ))}
           </div>
         </div>
-      </div>
 
-      {/* ─── 1. INTERACTIVE COMPANY SELECTOR CARDS / BUTTONS ─── */}
-      <div>
-        <div className="flex items-center justify-between mb-2">
-          <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider flex items-center space-x-1">
-            <Building2 className="w-3.5 h-3.5 text-slate-400" />
-            <span>Select a Company ({filteredCompanyList.length} available):</span>
-          </span>
-          <span className="text-[11px] text-slate-400">Click any card to load breakdown</span>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2.5 max-h-80 overflow-y-auto p-1.5 border border-slate-100 rounded-2xl bg-slate-50/50">
+        <ul className="max-h-[60dvh] lg:max-h-[calc(100dvh-14rem)] overflow-y-auto scroll-quiet p-1.5 space-y-0.5">
+          {filteredCompanyList.length === 0 && (
+            <li className="px-3 py-8 text-center text-[13px] text-slate-500">No companies match.</li>
+          )}
           {filteredCompanyList.map((c) => {
             const isSelected = selectedCustomerId === c.outstanding_id;
             const isOverdue = (c.overdue_amount || 0) > 0;
 
             return (
-              <button
-                key={c.outstanding_id}
-                type="button"
-                onClick={() => onSelectCustomer(c.outstanding_id)}
-                className={`text-left p-3 rounded-xl border-2 transition-all duration-150 flex flex-col justify-between ${
-                  isSelected
-                    ? "bg-indigo-50/70 border-indigo-600 ring-2 ring-indigo-500/20 shadow-xs"
-                    : "bg-white border-slate-200/90 hover:border-indigo-300 hover:bg-white/90"
-                }`}
-              >
-                <div>
-                  <div className="flex items-start justify-between gap-1.5">
-                    <span className="font-bold text-xs text-slate-900 truncate leading-snug">
+              <li key={c.outstanding_id}>
+                <button
+                  type="button"
+                  onClick={() => onSelectCustomer(c.outstanding_id)}
+                  aria-current={isSelected ? "true" : undefined}
+                  className={`w-full text-left px-3 py-2 rounded-lg flex items-center gap-3 transition ${
+                    isSelected ? "bg-teal-50 ring-1 ring-inset ring-teal-600/25" : "hover:bg-slate-50"
+                  }`}
+                >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${isOverdue ? "bg-rose-500" : "bg-emerald-500"}`}
+                    title={isOverdue ? "Overdue" : "Current"}
+                  />
+                  <span className="min-w-0 flex-1">
+                    <span className={`block truncate text-[13px] ${isSelected ? "font-semibold text-teal-900" : "font-medium text-slate-800"}`}>
                       {c.customer_name}
                     </span>
-                    {isSelected && (
-                      <span className="w-4 h-4 rounded-full bg-indigo-600 text-white flex items-center justify-center flex-shrink-0">
-                        <Check className="w-2.5 h-2.5 stroke-[3]" />
-                      </span>
-                    )}
-                  </div>
-                  <span className="text-[10px] text-slate-400 font-mono">
-                    Account #{c.outstanding_id}
+                    <span className="block text-[11.5px] text-slate-400 font-mono">#{c.outstanding_id}</span>
                   </span>
-                </div>
-
-                <div className="mt-2 pt-2 border-t border-slate-100 flex items-center justify-between">
-                  <span className="text-xs font-bold font-mono text-slate-900">
-                    AED {c.outstanding_balance.toLocaleString("en-US", { minimumFractionDigits: 0 })}
+                  <span className="text-[12.5px] font-medium text-slate-700 tabular whitespace-nowrap">
+                    {formatAmount(c.outstanding_balance, 0)}
                   </span>
-                  {isOverdue ? (
-                    <span className="text-[10px] font-semibold text-rose-600 bg-rose-50 px-1.5 py-0.2 rounded border border-rose-200">
-                      Overdue
-                    </span>
-                  ) : (
-                    <span className="text-[10px] font-semibold text-emerald-600 bg-emerald-50 px-1.5 py-0.2 rounded border border-emerald-200">
-                      Current
-                    </span>
-                  )}
-                </div>
-              </button>
+                </button>
+              </li>
             );
           })}
-        </div>
-      </div>
+        </ul>
+      </aside>
 
-      {/* Loading Spinner */}
-      {isLoading && (
-        <div className="py-12 flex flex-col items-center justify-center text-slate-500 space-y-2">
-          <Loader2 className="w-6 h-6 animate-spin text-indigo-600" />
-          <p className="text-xs font-medium">Calculating month-by-month breakdown from Odoo...</p>
-        </div>
-      )}
-
-      {/* ─── 2. ACTIVE SELECTED COMPANY'S MONTHLY BREAKDOWN ─── */}
-      {!isLoading && detail && (
-        <div className="space-y-4 pt-2 border-t border-slate-100 animate-in fade-in duration-150">
-          {/* Summary Banner for Selected Account */}
-          <div className="flex flex-wrap items-center justify-between bg-indigo-50/50 p-4 rounded-2xl border border-indigo-100 gap-3">
-            <div>
-              <div className="flex items-center space-x-2">
-                <h3 className="text-base font-bold text-slate-900">{detail.customer_name}</h3>
-                <span className="text-xs px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 font-semibold font-mono">
-                  Account #{detail.outstanding_id}
-                </span>
-              </div>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Email: {detail.email || <span className="text-rose-500 italic">Missing in Odoo</span>}
-              </p>
+      {/* ─── Selected company breakdown ─── */}
+      <section className="space-y-4 min-w-0">
+        {isLoading && (
+          <div className="bg-white rounded-xl ring-1 ring-slate-200/80 p-5 space-y-4" aria-busy="true">
+            <span className="block h-6 w-1/3 rounded bg-slate-200/70 animate-pulse" />
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
+              {Array.from({ length: 3 }).map((_, i) => (
+                <span key={i} className="block h-24 rounded-lg bg-slate-100 animate-pulse" />
+              ))}
             </div>
-
-            <div className="flex items-center space-x-4">
-              <div className="text-right">
-                <span className="text-[10px] uppercase font-bold text-slate-500 tracking-wider">
-                  Total Pending
-                </span>
-                <div className="text-lg font-bold font-mono text-slate-900">
-                  AED {(detail.outstanding_amount ?? detail.total_outstanding ?? 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}
-                </div>
-              </div>
-
-              <div className="text-right border-l border-indigo-200 pl-4">
-                <span className="text-[10px] uppercase font-bold text-rose-600 tracking-wider">
-                  Overdue Past Credit
-                </span>
-                <div className="text-lg font-bold font-mono text-rose-600">
-                  AED {(detail.overdue_amount ?? detail.total_overdue ?? 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => onSelectForSOA(detail.outstanding_id)}
-                className="px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white font-semibold text-xs shadow-xs transition flex items-center space-x-1.5"
-              >
-                <CheckSquare className="w-3.5 h-3.5" />
-                <span>Select for Dispatch</span>
-              </button>
-            </div>
+            <span className="block h-40 rounded-lg bg-slate-100 animate-pulse" />
           </div>
+        )}
 
-          {/* Monthly Dues Overview Cards */}
-          <div>
-            <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider mb-2.5 flex items-center space-x-1.5">
-              <Calendar className="w-3.5 h-3.5 text-indigo-600" />
-              <span>Month-by-Month Dues Breakdown ({detail.monthly_breakdown.length} months with open dues)</span>
-            </h4>
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
-              {detail.monthly_breakdown.map((m) => {
-                const isOverdue = m.overdue_pending > 0;
-                return (
-                  <div
-                    key={m.month_key}
-                    className={`p-4 rounded-xl border transition-all ${
-                      isOverdue
-                        ? "bg-rose-50/20 border-rose-200"
-                        : "bg-white border-slate-200"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold text-slate-900">{m.month_label}</span>
-                      <span
-                        className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
-                          isOverdue
-                            ? "bg-rose-100 text-rose-800"
-                            : "bg-slate-100 text-slate-700"
-                        }`}
-                      >
-                        {m.unpaid_invoices_count} unpaid inv
-                      </span>
-                    </div>
+        {!isLoading && !detail && (
+          <div className="bg-white rounded-xl ring-1 ring-slate-200/80 py-16 flex flex-col items-center text-center">
+            <div className="w-10 h-10 rounded-xl bg-slate-100 text-slate-400 flex items-center justify-center">
+              <CalendarRange className="w-5 h-5" />
+            </div>
+            <p className="mt-3 text-[14px] font-medium text-slate-800">Pick a company</p>
+            <p className="mt-1 text-[13px] text-slate-500">Its open dues will be split month by month here.</p>
+          </div>
+        )}
 
-                    <div className="mt-2 text-lg font-bold font-mono text-slate-900">
-                      AED {(m.total_pending || 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}
-                    </div>
+        {!isLoading && detail && (
+          <div className="space-y-4 animate-fade-up">
+            {/* Summary */}
+            <div className="bg-white rounded-xl ring-1 ring-slate-200/80 shadow-[0_1px_2px_rgb(15_23_42/0.04)] p-5 flex flex-wrap items-start justify-between gap-4">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <Building2 className="w-4 h-4 text-slate-400" />
+                  <h2 className="text-[17px] font-semibold tracking-tight text-slate-900">{detail.customer_name}</h2>
+                  <span className="text-[12px] text-slate-400 font-mono">#{detail.outstanding_id}</span>
+                </div>
+                <p className="mt-1 text-[12.5px] text-slate-500 break-all">
+                  {detail.email || <span className="text-rose-600">No email in Odoo</span>}
+                </p>
+              </div>
 
-                    {/* Progress Bar of Total Debt */}
-                    <div className="mt-2.5">
-                      <div className="flex justify-between text-[10px] text-slate-500 mb-1">
-                        <span>Share of debt</span>
-                        <span className="font-semibold text-slate-700">{m.percentage_of_total}%</span>
-                      </div>
-                      <div className="w-full bg-slate-100 rounded-full h-1.5 overflow-hidden">
-                        <div
-                          className={`h-full rounded-full ${
-                            isOverdue ? "bg-rose-500" : "bg-indigo-600"
-                          }`}
-                          style={{ width: `${Math.min(m.percentage_of_total, 100)}%` }}
-                        ></div>
-                      </div>
-                    </div>
+              <div className="flex items-center gap-6 flex-wrap">
+                <div>
+                  <div className="text-[12px] text-slate-500">Total pending</div>
+                  <div className="text-[20px] font-semibold tracking-tight text-slate-900 tabular">
+                    <span className="text-[11px] font-medium text-slate-400 mr-1">AED</span>
+                    {formatAmount(detail.outstanding_amount ?? detail.total_outstanding ?? 0)}
                   </div>
-                );
-              })}
+                </div>
+                <div className="border-l border-slate-200 pl-6">
+                  <div className="text-[12px] text-slate-500">Overdue</div>
+                  <div className="text-[20px] font-semibold tracking-tight text-rose-700 tabular">
+                    <span className="text-[11px] font-medium text-rose-400 mr-1">AED</span>
+                    {formatAmount(detail.overdue_amount ?? detail.total_overdue ?? 0)}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onSelectForSOA(detail.outstanding_id)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-teal-700 hover:bg-teal-800 active:translate-y-px text-white text-[13px] font-medium shadow-[0_1px_2px_rgb(15_118_110/0.3)] transition"
+                >
+                  <CheckSquare className="w-3.5 h-3.5" />
+                  Select for dispatch
+                </button>
+              </div>
             </div>
-          </div>
 
-          {/* Detailed Monthly Summary Table */}
-          <div className="border border-slate-200 rounded-xl overflow-hidden shadow-2xs">
-            <div className="bg-slate-50 px-4 py-2.5 border-b border-slate-200 flex items-center justify-between">
-              <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider">
-                Monthly Breakdown Summary Table
-              </h4>
-              <span className="text-[11px] text-slate-500">Amounts pending settlement in AED</span>
-            </div>
-            <div className="overflow-x-auto">
-              <table className="min-w-full divide-y divide-slate-200 text-xs">
-                <thead className="bg-slate-100/70 font-semibold text-slate-700">
-                  <tr>
-                    <th className="py-2.5 px-3.5 text-left">Month</th>
-                    <th className="py-2.5 px-3.5 text-right">Pending Amount to Pay</th>
-                    <th className="py-2.5 px-3.5 text-right">Original Invoiced</th>
-                    <th className="py-2.5 px-3.5 text-center">Unpaid Invoices</th>
-                    <th className="py-2.5 px-3.5 text-right">Overdue Portion</th>
-                    <th className="py-2.5 px-3.5 text-center">% of Total Debt</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 bg-white">
-                  {detail.monthly_breakdown.map((m) => (
-                    <tr key={m.month_key} className="hover:bg-slate-50/80 transition">
-                      <td className="py-2.5 px-3.5 font-semibold text-slate-900">{m.month_label}</td>
-                      <td className="py-2.5 px-3.5 text-right font-mono font-bold text-slate-900">
-                        AED {(m.total_pending || 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}
-                      </td>
-                      <td className="py-2.5 px-3.5 text-right font-mono text-slate-600">
-                        AED {(m.original_invoiced || 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}
-                      </td>
-                      <td className="py-2.5 px-3.5 text-center">
-                        <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-medium">
-                          {m.unpaid_invoices_count || 0}
-                        </span>
-                      </td>
-                      <td className="py-2.5 px-3.5 text-right font-mono">
-                        {m.overdue_pending > 0 ? (
-                          <span className="text-rose-600 font-bold">
-                            AED {(m.overdue_pending || 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}
-                          </span>
-                        ) : (
-                          <span className="text-emerald-600">AED 0.00</span>
-                        )}
-                      </td>
-                      <td className="py-2.5 px-3.5 text-center font-semibold text-indigo-700">
-                        {m.percentage_of_total}%
-                      </td>
+            {/* Month bars */}
+            <div className="bg-white rounded-xl ring-1 ring-slate-200/80 shadow-[0_1px_2px_rgb(15_23_42/0.04)] overflow-hidden">
+              <div className="px-5 py-3 border-b border-slate-100 flex items-center justify-between gap-3">
+                <h3 className="flex items-center gap-2 text-[14px] font-semibold tracking-tight text-slate-900">
+                  <Calendar className="w-4 h-4 text-slate-400" />
+                  Open dues by month
+                  <span className="font-normal text-slate-400 tabular">{detail.monthly_breakdown.length}</span>
+                </h3>
+                <div className="flex items-center gap-3 text-[12px] text-slate-500">
+                  <span className="flex items-center gap-1.5">
+                    <span className="w-2 h-2 rounded-sm bg-rose-500" /> Overdue
+                  </span>
+                  <span className="flex items-center gap-1.5">
+                    <span className="w-2 h-2 rounded-sm bg-teal-600" /> Within terms
+                  </span>
+                </div>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="min-w-full text-[13px]">
+                  <thead className="text-[12px] text-slate-500 border-b border-slate-100 bg-slate-50/60">
+                    <tr>
+                      <th className="py-2.5 pl-5 pr-3 text-left font-medium">Month</th>
+                      <th className="py-2.5 px-3 text-left font-medium w-[34%]">Share of debt</th>
+                      <th className="py-2.5 px-3 text-right font-medium">Pending (AED)</th>
+                      <th className="py-2.5 px-3 text-right font-medium">Overdue (AED)</th>
+                      <th className="py-2.5 px-3 text-right font-medium">Invoiced (AED)</th>
+                      <th className="py-2.5 pl-3 pr-5 text-right font-medium">Unpaid</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {detail.monthly_breakdown.map((m) => {
+                      const pending = m.total_pending || 0;
+                      const overdue = m.overdue_pending || 0;
+                      const width = (pending / maxMonthPending) * 100;
+                      const overdueWidth = pending > 0 ? (Math.min(overdue, pending) / pending) * 100 : 0;
+                      return (
+                        <tr key={m.month_key} className="hover:bg-slate-50/70 transition-colors">
+                          <td className="py-2.5 pl-5 pr-3 font-medium text-slate-900 whitespace-nowrap">{m.month_label}</td>
+                          <td className="py-2.5 px-3">
+                            <div className="flex items-center gap-2.5">
+                              <div className="flex-1 h-2 rounded-full bg-slate-100 overflow-hidden">
+                                <div className="h-full flex rounded-full overflow-hidden" style={{ width: `${width}%` }}>
+                                  <div className="h-full bg-rose-500" style={{ width: `${overdueWidth}%` }} />
+                                  <div className="h-full bg-teal-600 flex-1" />
+                                </div>
+                              </div>
+                              <span className="w-10 text-right text-[12px] text-slate-500 tabular">{m.percentage_of_total}%</span>
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-medium text-slate-900 tabular">{formatAmount(pending)}</td>
+                          <td className="py-2.5 px-3 text-right tabular">
+                            {overdue > 0 ? (
+                              <span className="font-medium text-rose-700">{formatAmount(overdue)}</span>
+                            ) : (
+                              <span className="text-slate-400">—</span>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3 text-right text-slate-500 tabular">{formatAmount(m.original_invoiced)}</td>
+                          <td className="py-2.5 pl-3 pr-5 text-right text-slate-600 tabular">{m.unpaid_invoices_count || 0}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </section>
     </div>
   );
 }

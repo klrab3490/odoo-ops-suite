@@ -1,8 +1,9 @@
 "use client";
 
 import React, { useState, useEffect, useCallback } from "react";
-import { RefreshCw, BookOpen, Send, AlertTriangle } from "lucide-react";
+import { RefreshCw, BookOpen, Send, RotateCcw } from "lucide-react";
 import { checkBackendHealth, BackendHealthResponse } from "@/lib/api";
+import { buttonStyles } from "./Dialog";
 
 interface NavbarProps {
   onRefresh: () => void;
@@ -78,96 +79,103 @@ export function Navbar({
     onRefresh();
   };
 
+  const isConnected = health?.odoo?.status === "connected";
+
   return (
-    <header className="bg-slate-900 text-white shadow-md border-b border-slate-800 sticky top-0 z-30">
-      <div className="w-full px-4 sm:px-6 lg:px-8 py-3.5 flex flex-wrap items-center justify-between gap-3">
+    <header className="sticky top-0 z-30 bg-white/85 backdrop-blur-md border-b border-slate-200/80">
+      <div className="mx-auto max-w-[1600px] px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
         {/* Brand */}
-        <div className="flex items-center space-x-3.5">
-          <div className="bg-white px-3 py-1.5 rounded-xl shadow-sm border border-slate-200 flex items-center justify-center">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src="/logo.png"
-              alt="Obaid Gases LLC"
-              className="h-7 sm:h-8 w-auto object-contain"
-            />
-          </div>
-          <div>
-            <div className="flex items-center space-x-2">
-              <span className="text-xs font-bold text-slate-300 uppercase tracking-wider">
-                SOA Dispatcher &amp; Audit
-              </span>
-              
-              {/* Dynamic Live Health Badge */}
+        <div className="flex items-center gap-4 min-w-0">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/logo.png" alt="Obaid Gases LLC" className="h-8 w-auto object-contain flex-shrink-0" />
+          <div className="hidden sm:block h-6 w-px bg-slate-200" />
+          <div className="hidden sm:block min-w-0">
+            <div className="text-[14px] font-semibold tracking-tight text-slate-900 leading-tight">
+              Statement dispatcher
+            </div>
+            <div className="flex items-center gap-1.5 text-[12px] text-slate-500 leading-tight mt-0.5">
               {isCheckingHealth && !health ? (
-                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/10 text-amber-400 border border-amber-500/20">
-                  <span className="w-1.5 h-1.5 rounded-full bg-amber-400 mr-1.5 animate-pulse"></span>
-                  Checking Odoo...
-                </span>
-              ) : health?.odoo?.status === "connected" ? (
+                <>
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
+                  <span>Checking Odoo…</span>
+                </>
+              ) : isConnected ? (
                 <span
-                  className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 cursor-help"
-                  title={`Odoo ${health.odoo.server_version || "18.0"} connected to database "${health.odoo.database}" as user "${health.odoo.username}" (UID: ${health.odoo.authenticated_uid})`}
+                  className="flex items-center gap-1.5 cursor-help"
+                  title={`Odoo ${health?.odoo?.server_version || "18.0"} connected to database "${health?.odoo?.database}" as user "${health?.odoo?.username}" (UID: ${health?.odoo?.authenticated_uid})`}
                 >
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 mr-1.5 animate-pulse"></span>
-                  Odoo {health.odoo.server_version?.split("-")[0] || "18.0"} Live
+                  <span className="relative flex w-1.5 h-1.5">
+                    <span className="absolute inset-0 rounded-full bg-emerald-400 animate-ping opacity-60" />
+                    <span className="relative w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                  </span>
+                  <span>
+                    Odoo {health?.odoo?.server_version?.split("-")[0] || "18.0"} connected
+                    {health?.odoo?.database ? (
+                      <span className="text-slate-400"> · {health.odoo.database}</span>
+                    ) : null}
+                  </span>
                 </span>
               ) : (
                 <span
-                  className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-rose-500/10 text-rose-400 border border-rose-500/20 cursor-help"
-                  title={health?.odoo?.error ? `Connection Error: ${health.odoo.error}` : "Odoo XML-RPC unreachable"}
+                  className="flex items-center gap-1.5 text-rose-600 cursor-help"
+                  title={health?.odoo?.error ? `Connection error: ${health.odoo.error}` : "Odoo XML-RPC unreachable"}
                 >
-                  <span className="w-1.5 h-1.5 rounded-full bg-rose-400 mr-1.5"></span>
-                  Odoo Disconnected
+                  <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
+                  <span>Odoo disconnected</span>
                 </span>
               )}
             </div>
-            <p className="text-[11px] text-slate-400">Customer Credit &amp; Chatter Statement Delivery</p>
           </div>
         </div>
 
-        {/* Action Controls */}
-        <div className="flex items-center flex-wrap gap-2 text-xs">
+        {/* Actions */}
+        <nav className="flex items-center gap-1.5" aria-label="Global actions">
           {failedCount > 0 && (
             <button
+              type="button"
               onClick={onRetryFailed}
               disabled={isRetrying}
-              className="px-3 py-1.5 rounded-lg bg-rose-950/80 hover:bg-rose-900 text-rose-200 border border-rose-800 font-medium transition flex items-center space-x-1.5"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-[13px] font-medium text-rose-700 bg-rose-50 hover:bg-rose-100 ring-1 ring-inset ring-rose-600/15 transition active:translate-y-px disabled:opacity-50"
               title="Re-queue failed emails in Odoo"
             >
-              <AlertTriangle className={`w-3.5 h-3.5 ${isRetrying ? "animate-spin" : ""}`} />
-              <span>Retry {failedCount} Failed</span>
+              <RotateCcw className={`w-3.5 h-3.5 ${isRetrying ? "animate-spin" : ""}`} />
+              <span>
+                Retry <span className="tabular">{failedCount}</span> failed
+              </span>
             </button>
           )}
 
           <button
+            type="button"
             onClick={onFlushQueue}
             disabled={isFlushing}
-            className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-medium transition flex items-center space-x-1.5"
-            title="Force Odoo to flush all outgoing queued emails"
+            className={buttonStyles.ghost + " !text-[13px] !py-2"}
+            title="Force Odoo to send all queued outgoing emails now"
           >
-            <Send className={`w-3.5 h-3.5 ${isFlushing ? "animate-spin" : ""}`} />
-            <span>Flush Queue</span>
+            <Send className={`w-3.5 h-3.5 ${isFlushing ? "animate-pulse" : ""}`} />
+            <span className="hidden md:inline">{isFlushing ? "Flushing…" : "Flush queue"}</span>
           </button>
 
           <a
             href="/docs"
             target="_blank"
             rel="noopener noreferrer"
-            className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-medium transition flex items-center space-x-1.5 border border-slate-700"
+            className={buttonStyles.ghost + " !text-[13px] !py-2"}
           >
             <BookOpen className="w-3.5 h-3.5" />
-            <span>API Docs</span>
+            <span className="hidden md:inline">API docs</span>
           </a>
 
           <button
+            type="button"
             onClick={handleRefreshClick}
             disabled={isLoading}
-            className="px-3.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-500 disabled:opacity-50 text-white font-medium transition flex items-center space-x-1.5 shadow-sm"
+            className={buttonStyles.primary + " ml-1"}
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? "animate-spin" : ""}`} />
-            <span>Refresh Balances</span>
+            <span className="hidden sm:inline">{isLoading ? "Refreshing…" : "Refresh balances"}</span>
           </button>
-        </div>
+        </nav>
       </div>
     </header>
   );
