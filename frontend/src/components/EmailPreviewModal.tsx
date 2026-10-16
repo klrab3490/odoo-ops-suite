@@ -1,9 +1,10 @@
 "use client";
 
 import React from "react";
-import { X, Eye, Paperclip, Mail } from "lucide-react";
+import { Paperclip, Mail } from "lucide-react";
 import { CustomerAuditItem, ReminderLevel } from "@/types/odoo";
 import { REMINDER_TEMPLATES } from "@/lib/templates";
+import { Dialog, buttonStyles } from "./Dialog";
 
 interface EmailPreviewModalProps {
   customer: CustomerAuditItem | null;
@@ -22,48 +23,57 @@ export function EmailPreviewModal({
 
   const tmpl = REMINDER_TEMPLATES[template];
 
-  return (
-    <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-      <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[90vh] flex flex-col overflow-hidden border border-slate-200 animate-in fade-in zoom-in-95 duration-150">
-        {/* Modal Top Header */}
-        <div className="px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
-          <div className="flex items-center space-x-2">
-            <Eye className="w-5 h-5 text-teal-400" />
-            <h3 className="font-bold text-sm">Statement Email Preview</h3>
-          </div>
-          <button
-            onClick={onClose}
-            className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800 transition"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
+  const meta: { label: string; value: React.ReactNode }[] = [
+    {
+      label: "To",
+      value: customer.email ? (
+        <span className="font-mono text-[12.5px] text-slate-800 break-all">{customer.email}</span>
+      ) : (
+        <span className="text-rose-600">No email address in Odoo</span>
+      ),
+    },
+    { label: "Subject", value: <span className="font-medium text-slate-900">{tmpl.subject}</span> },
+    {
+      label: "Attachment",
+      value: (
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-mono text-[11.5px]">
+          <Paperclip className="w-3 h-3 text-slate-400" />
+          Outstanding - {customer.customer_name}.pdf
+        </span>
+      ),
+    },
+  ];
 
-        {/* Email Metadata Header Bar */}
-        <div className="px-6 py-3.5 bg-slate-50 border-b border-slate-200 text-xs space-y-2">
-          <div className="flex items-center">
-            <span className="font-bold text-slate-500 w-24">To:</span>
-            <span className="font-mono text-slate-800 font-semibold flex items-center space-x-1">
-              <Mail className="w-3.5 h-3.5 text-slate-400 mr-1" />
-              {customer.email || <span className="text-rose-500 italic">No email address on file in Odoo</span>}
-            </span>
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      size="max-w-2xl"
+      icon={<Mail className="w-[18px] h-[18px]" />}
+      title="Email preview"
+      description={
+        <>
+          {tmpl.name} <span className="text-slate-400">· template {tmpl.template_id}</span>
+        </>
+      }
+      footer={
+        <button type="button" onClick={onClose} className={buttonStyles.secondary}>
+          Close
+        </button>
+      }
+    >
+      <dl className="px-6 py-3 border-b border-slate-100 text-[13px] space-y-1.5">
+        {meta.map((m) => (
+          <div key={m.label} className="flex items-baseline gap-3">
+            <dt className="w-20 flex-shrink-0 text-slate-500">{m.label}</dt>
+            <dd className="min-w-0">{m.value}</dd>
           </div>
-          <div className="flex items-center">
-            <span className="font-bold text-slate-500 w-24">Subject:</span>
-            <span className="font-semibold text-slate-900">{tmpl.subject}</span>
-          </div>
-          <div className="flex items-center">
-            <span className="font-bold text-slate-500 w-24">Attachment:</span>
-            <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-teal-50 text-teal-700 border border-teal-200 font-mono text-[11px]">
-              <Paperclip className="w-3 h-3 mr-1" />
-              Outstanding - {customer.customer_name}.pdf
-            </span>
-          </div>
-        </div>
+        ))}
+      </dl>
 
         {/* Rendered HTML Email Preview */}
-        <div className="p-6 overflow-y-auto space-y-4 text-xs bg-slate-100 flex-1">
-          <div className="max-w-[590px] mx-auto bg-white p-6 rounded-xl border border-slate-200 shadow-sm font-sans">
+        <div className="p-6 overflow-y-auto scroll-quiet text-xs bg-slate-100/80 flex-1">
+          <div className="max-w-[590px] mx-auto bg-white p-6 rounded-lg ring-1 ring-slate-200 shadow-[0_2px_8px_-2px_rgb(15_23_42/0.08)] font-sans">
             {/* EMAIL BRAND HEADER */}
             <div className="flex justify-between items-center mb-3">
               <div>
@@ -154,16 +164,6 @@ export function EmailPreviewModal({
           </div>
         </div>
 
-        {/* Modal Bottom Close */}
-        <div className="px-6 py-3 bg-slate-50 border-t border-slate-200 flex justify-end text-xs">
-          <button
-            onClick={onClose}
-            className="px-4 py-2 rounded-xl bg-white border border-slate-300 text-slate-700 font-semibold hover:bg-slate-100 transition shadow-2xs"
-          >
-            Close Preview
-          </button>
-        </div>
-      </div>
-    </div>
+    </Dialog>
   );
 }

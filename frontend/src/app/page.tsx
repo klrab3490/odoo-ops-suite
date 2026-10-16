@@ -19,15 +19,34 @@ import {
 import {
   Send,
   CalendarRange,
-  MailCheck,
   ShieldCheck,
   MessageSquareQuote,
-  Sparkles,
   Mail,
   CheckCircle2,
   AlertCircle,
+  AlertTriangle,
+  Loader2,
+  X,
+  LayoutGrid,
+  RotateCcw,
 } from "lucide-react";
 import { parseEmailList } from "@/lib/email-utils";
+import { formatAmount } from "@/lib/format";
+import { Dialog, buttonStyles } from "@/components/Dialog";
+
+const TEMPLATE_SEVERITY: Record<ReminderLevel, string> = {
+  standard: "bg-teal-500",
+  pending_payment: "bg-sky-500",
+  credit_exceeded: "bg-amber-500",
+  urgent_payment: "bg-orange-500",
+  urgent_supply_hold: "bg-rose-600",
+};
+
+const PERIODS = [
+  { id: "this_month", label: "This month" },
+  { id: "today", label: "Today" },
+  { id: "all", label: "All time" },
+];
 
 export default function DashboardPage() {
   // Main Data States
@@ -55,6 +74,7 @@ export default function DashboardPage() {
   const [sendingProgress, setSendingProgress] = useState<{ current: number; total: number } | null>(null);
   const [isFlushing, setIsFlushing] = useState(false);
   const [isRetrying, setIsRetrying] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
 
   // Toast Notifications
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -173,20 +193,15 @@ export default function DashboardPage() {
   }, [addToast]);
 
   // Dispatch SOA Statements
-  const handleSendSelected = async () => {
+  const handleSendSelected = () => {
+    if (selectedIds.size === 0) return;
+    setConfirmOpen(true);
+  };
+
+  const confirmAndSend = async () => {
     const count = selectedIds.size;
     if (count === 0) return;
-
-    const templateNames: Record<ReminderLevel, string> = {
-      standard: "Standard Statement (Template 25)",
-      pending_payment: "Pending Payment Reminder (Template 31)",
-      credit_exceeded: "Credit Period Exceeded (Template 28)",
-      urgent_payment: "Urgent Payment Reminder (Template 30)",
-      urgent_supply_hold: "Urgent Supply Hold Warning (Template 29)",
-    };
-
-    const confirmMsg = `Are you sure you want to send "${templateNames[selectedTemplate]}" to ${count} selected account(s)?\n\nEmails will be dispatched with the official Statement PDF and logged in Odoo.`;
-    if (!window.confirm(confirmMsg)) return;
+    setConfirmOpen(false);
 
     setIsSending(true);
     setSendingProgress({ current: 0, total: count });
@@ -217,7 +232,7 @@ export default function DashboardPage() {
     handleClearSelection();
 
     if (failCount === 0) {
-      addToast(`Successfully dispatched ${successCount} Statements!`, "success");
+      addToast(`Sent ${successCount} statement${successCount === 1 ? "" : "s"}.`, "success");
     } else {
       addToast(
         `Dispatched: ${successCount} succeeded, ${failCount} failed.`,
@@ -263,9 +278,26 @@ export default function DashboardPage() {
     return allCustomers.find((c) => c.outstanding_id === previewCustomerId) || null;
   }, [previewCustomerId, allCustomers]);
 
+  const selectedTemplateInfo = REMINDER_TEMPLATES[selectedTemplate];
+
+  const selectedTotal = useMemo(
+    () =>
+      allCustomers
+        .filter((c) => selectedIds.has(c.outstanding_id))
+        .reduce((sum, c) => sum + (c.outstanding_balance || 0), 0),
+    [allCustomers, selectedIds]
+  );
+
+  const tabs = [
+    { id: "dispatcher" as const, label: "Dispatch", Icon: Send, badge: allCustomers.length },
+    { id: "monthly" as const, label: "Monthly breakdown", Icon: CalendarRange },
+    { id: "audit" as const, label: "Delivery audit", Icon: ShieldCheck, dot: auditData?.all_emails_sent ? "bg-emerald-500" : "bg-amber-500" },
+  ];
+
+  const showDispatchBar = activeTab === "dispatcher" && (selectedIds.size > 0 || isSending);
+
   return (
-    <div className="bg-slate-50 text-slate-800 min-h-screen">
-      {/* Top Navbar */}
+    <div className="min-h-dvh">
       <Navbar
         onRefresh={loadData}
         onFlushQueue={handleFlushQueue}
@@ -276,209 +308,170 @@ export default function DashboardPage() {
         failedCount={auditData?.summary.failed_bounced_count || auditData?.summary.failed_count || 0}
       />
 
-      {/* Main Workspace (Full Width) */}
-      <main className="w-full px-4 sm:px-6 lg:px-8 py-6 space-y-6">
-        {/* KPI Summary Cards */}
-        <StatsCards
-          summary={auditData?.summary || null}
-          customers={allCustomers}
-          isLoading={isLoading}
-        />
-
-        {/* Tab Navigation & Mode Switcher */}
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-200 pb-2">
-          <div className="flex items-center space-x-1 p-1 bg-slate-200/70 rounded-xl overflow-x-auto">
-            <button
-              onClick={() => setActiveTab("dispatcher")}
-              className={`flex items-center space-x-2 px-4 py-2 rounded-lg text-xs font-bold transition whitespace-nowrap ${
-                activeTab === "dispatcher"
-                  ? "bg-white text-slate-900 shadow-xs"
-                  : "text-slate-600 hover:text-slate-900"
-              }`}
-            >
-              <Send className="w-3.5 h-3.5 text-teal-600" />
-              <span>SOA Dispatch Studio</span>
-              <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-slate-100 text-slate-700 font-mono">
-                {allCustomers.length}
-              </span>
-            </button>
-
-            <button
-              onClick={() => setActiveTab("monthly")}
-              className={`flex items-center space-x-2 px-4 py-2 rounded-lg text-xs font-bold transition whitespace-nowrap ${
-                activeTab === "monthly"
-                  ? "bg-white text-slate-900 shadow-xs"
-                  : "text-slate-600 hover:text-slate-900"
-              }`}
-            >
-              <CalendarRange className="w-3.5 h-3.5 text-indigo-600" />
-              <span>Monthly Dues Breakdown</span>
-            </button>
-
-            <button
-              onClick={() => setActiveTab("audit")}
-              className={`flex items-center space-x-2 px-4 py-2 rounded-lg text-xs font-bold transition whitespace-nowrap ${
-                activeTab === "audit"
-                  ? "bg-white text-slate-900 shadow-xs"
-                  : "text-slate-600 hover:text-slate-900"
-              }`}
-            >
-              <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-              <span>Delivery Audit &amp; Queue</span>
-              {auditData?.all_emails_sent ? (
-                <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
+      <main className="mx-auto max-w-[1600px] px-4 sm:px-6 lg:px-8 pt-7 pb-32 space-y-6">
+        {/* Page header */}
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+          <div>
+            <h1 className="text-[24px] font-semibold tracking-tight text-slate-900 leading-tight">
+              Statements of account
+            </h1>
+            <p className="mt-1 text-[13.5px] text-slate-500">
+              {auditData?.period_label ? (
+                <>
+                  Statement cycle: <span className="text-slate-700 font-medium">{auditData.period_label}</span>
+                </>
               ) : (
-                <span className="w-2 h-2 rounded-full bg-amber-500"></span>
+                "Customer balances and statement delivery, live from Odoo"
               )}
-            </button>
+            </p>
           </div>
 
-          {/* Statement Cycle Selector & Live Indicator */}
-          <div className="flex items-center flex-wrap gap-3">
-            <div className="flex items-center space-x-2">
-              <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">
-                Statement Cycle:
-              </span>
-              <div className="flex items-center bg-slate-200/80 p-0.5 rounded-xl border border-slate-300/80 text-xs font-semibold">
-                <button
-                  type="button"
-                  onClick={() => setPeriod("this_month")}
-                  className={`px-3 py-1.5 rounded-lg transition ${
-                    period === "this_month"
-                      ? "bg-white text-teal-800 shadow-2xs font-bold"
-                      : "text-slate-600 hover:text-slate-900"
-                  }`}
-                >
-                  This Month
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPeriod("today")}
-                  className={`px-2.5 py-1.5 rounded-lg transition ${
-                    period === "today"
-                      ? "bg-white text-teal-800 shadow-2xs font-bold"
-                      : "text-slate-600 hover:text-slate-900"
-                  }`}
-                >
-                  Today
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPeriod("all")}
-                  className={`px-2.5 py-1.5 rounded-lg transition ${
-                    period === "all"
-                      ? "bg-white text-teal-800 shadow-2xs font-bold"
-                      : "text-slate-600 hover:text-slate-900"
-                  }`}
-                >
-                  All-Time History
-                </button>
-              </div>
-            </div>
-
-            <div className="text-xs text-slate-500 font-medium hidden sm:flex items-center space-x-1.5 pl-2 border-l border-slate-200">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-              <span>Live Odoo 18.0</span>
-            </div>
+          <div className="flex items-center p-0.5 rounded-lg bg-slate-200/60 self-start sm:self-auto" role="group" aria-label="Statement cycle">
+            {PERIODS.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => setPeriod(p.id)}
+                aria-pressed={period === p.id}
+                className={`px-3 py-1.5 rounded-md text-[13px] font-medium transition ${
+                  period === p.id
+                    ? "bg-white text-slate-900 shadow-[0_1px_2px_rgb(15_23_42/0.12)]"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                {p.label}
+              </button>
+            ))}
           </div>
         </div>
 
-        {/* TAB 1: SOA DISPATCH STUDIO */}
+        <StatsCards summary={auditData?.summary || null} customers={allCustomers} isLoading={isLoading} />
+
+        {/* Tabs */}
+        <div className="border-b border-slate-200" role="tablist" aria-label="Workspace">
+          <div className="flex items-center gap-6 overflow-x-auto scroll-quiet -mb-px">
+            {tabs.map(({ id, label, Icon, badge, dot }) => {
+              const active = activeTab === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setActiveTab(id)}
+                  className={`flex items-center gap-2 py-3 border-b-2 text-[13.5px] font-medium whitespace-nowrap transition ${
+                    active
+                      ? "border-teal-700 text-slate-900"
+                      : "border-transparent text-slate-500 hover:text-slate-800 hover:border-slate-300"
+                  }`}
+                >
+                  <Icon className={`w-4 h-4 ${active ? "text-teal-700" : "text-slate-400"}`} />
+                  {label}
+                  {typeof badge === "number" && (
+                    <span
+                      className={`px-1.5 py-px rounded text-[11.5px] tabular ${
+                        active ? "bg-teal-50 text-teal-800" : "bg-slate-100 text-slate-500"
+                      }`}
+                    >
+                      {badge}
+                    </span>
+                  )}
+                  {dot && <span className={`w-1.5 h-1.5 rounded-full ${dot}`} />}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* TAB 1: DISPATCH */}
         {activeTab === "dispatcher" && (
-          <div className="space-y-4">
-            {/* Escalation Strategy Bar (Integrated into Dispatch Studio) */}
-            <div className="bg-white p-4 rounded-2xl border border-slate-200/90 shadow-xs space-y-3">
-              <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-                <div className="flex items-center space-x-2">
-                  <div className="w-7 h-7 bg-teal-50 rounded-lg flex items-center justify-center text-teal-600 border border-teal-100">
-                    <MailCheck className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <span className="text-xs font-bold text-slate-900 uppercase tracking-wider">
-                      Statement Template Strategy
-                    </span>
-                    <span className="text-xs text-slate-500 ml-2">
-                      Tone applied to selected customer emails
-                    </span>
-                  </div>
+          <div className="space-y-4 animate-fade-up">
+            {/* Template picker */}
+            <section
+              aria-labelledby="template-heading"
+              className="bg-white rounded-xl ring-1 ring-slate-200/80 shadow-[0_1px_2px_rgb(15_23_42/0.04)] px-4 py-3.5"
+            >
+              <div className="flex flex-col xl:flex-row xl:items-center gap-3">
+                <div className="xl:w-56 flex-shrink-0">
+                  <h2 id="template-heading" className="text-[14px] font-semibold tracking-tight text-slate-900">
+                    Email template
+                  </h2>
+                  <p className="text-[12.5px] text-slate-500">Tone used for the selected companies</p>
                 </div>
 
-                {/* Template Chips */}
-                <div className="flex items-center flex-wrap gap-2 text-xs">
+                <div className="flex items-center flex-wrap gap-1.5" role="radiogroup" aria-label="Email template">
                   {Object.values(REMINDER_TEMPLATES).map((tmpl) => {
                     const isSelected = selectedTemplate === tmpl.id;
-                    let style = "bg-slate-100 text-slate-700 hover:bg-slate-200 border-slate-200";
-                    if (isSelected) {
-                      if (tmpl.id === "urgent_supply_hold") {
-                        style = "bg-rose-600 text-white border-rose-600 shadow-xs font-bold";
-                      } else if (tmpl.id === "urgent_payment") {
-                        style = "bg-orange-600 text-white border-orange-600 shadow-xs font-bold";
-                      } else if (tmpl.id === "credit_exceeded") {
-                        style = "bg-amber-600 text-white border-amber-600 shadow-xs font-bold";
-                      } else if (tmpl.id === "pending_payment") {
-                        style = "bg-sky-600 text-white border-sky-600 shadow-xs font-bold";
-                      } else {
-                        style = "bg-teal-600 text-white border-teal-600 shadow-xs font-bold";
-                      }
-                    }
-
                     return (
                       <button
                         key={tmpl.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={isSelected}
                         onClick={() => setSelectedTemplate(tmpl.id)}
-                        className={`px-3 py-1.5 rounded-xl border transition flex items-center space-x-1.5 ${style}`}
+                        title={tmpl.description}
+                        className={`flex items-center gap-2 pl-2.5 pr-2 py-1.5 rounded-lg text-[13px] font-medium transition active:translate-y-px ${
+                          isSelected
+                            ? "bg-slate-900 text-white shadow-[0_2px_6px_-1px_rgb(15_23_42/0.3)]"
+                            : "bg-white text-slate-700 ring-1 ring-inset ring-slate-200 hover:ring-slate-300 hover:bg-slate-50"
+                        }`}
                       >
-                        <span>{tmpl.name}</span>
-                        <span
-                          className={`text-[10px] px-1.5 py-0.2 rounded-md ${
-                            isSelected ? "bg-white/20 text-white" : "bg-white text-slate-600"
-                          }`}
-                        >
-                          ID {tmpl.template_id}
+                        <span className={`w-2 h-2 rounded-full ${TEMPLATE_SEVERITY[tmpl.id]}`} />
+                        {tmpl.name}
+                        <span className={`text-[11px] font-mono ${isSelected ? "text-white/50" : "text-slate-400"}`}>
+                          {tmpl.template_id}
                         </span>
                       </button>
                     );
                   })}
 
+                  <span className="mx-1 h-5 w-px bg-slate-200 hidden sm:block" />
+
                   <button
+                    type="button"
                     onClick={() => setShowNoteInput((prev) => !prev)}
-                    className={`px-3 py-1.5 rounded-xl border transition flex items-center space-x-1.5 text-xs font-semibold ${
+                    aria-expanded={showNoteInput}
+                    className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[13px] font-medium transition ${
                       customNote.trim()
-                        ? "bg-sky-50 text-sky-700 border-sky-300"
-                        : "bg-slate-50 text-slate-600 hover:bg-slate-100 border-slate-200"
+                        ? "text-teal-800 bg-teal-50 ring-1 ring-inset ring-teal-600/20"
+                        : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
                     }`}
                   >
-                    <MessageSquareQuote className="w-3.5 h-3.5" />
-                    <span>{customNote.trim() ? "Edit Custom Note" : "+ Add Special Note"}</span>
+                    <MessageSquareQuote className="w-4 h-4" />
+                    {customNote.trim() ? "Edit note" : "Add a note"}
                   </button>
                 </div>
               </div>
 
-              {/* Collapsible Custom Note Input */}
+              <p className="mt-2.5 xl:ml-59 text-[12.5px] text-slate-500">
+                <span className="text-slate-700">{selectedTemplateInfo.subject}</span>
+                <span className="text-slate-400"> — {selectedTemplateInfo.description}</span>
+              </p>
+
               {showNoteInput && (
-                <div className="pt-2 border-t border-slate-100 animate-in fade-in duration-150">
-                  <div className="flex items-center space-x-2">
+                <div className="mt-3 pt-3 border-t border-slate-100 animate-fade-up">
+                  <label htmlFor="custom-note" className="block text-[12.5px] font-medium text-slate-700 mb-1.5">
+                    Note from accounts <span className="font-normal text-slate-400">· added to the email body</span>
+                  </label>
+                  <div className="flex items-center gap-2">
                     <input
+                      id="custom-note"
                       type="text"
                       value={customNote}
                       onChange={(e) => setCustomNote(e.target.value)}
                       placeholder="e.g. Please arrange payment before Thursday to avoid holds on upcoming gas deliveries."
-                      className="flex-1 text-xs px-3.5 py-2 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-600 bg-slate-50 transition"
+                      className="flex-1 text-[13px] px-3 py-2 rounded-lg bg-slate-50 ring-1 ring-inset ring-slate-200 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-600/40 transition"
                     />
                     {customNote.trim() && (
-                      <button
-                        onClick={() => setCustomNote("")}
-                        className="text-xs text-slate-400 hover:text-slate-600 px-2 py-1"
-                      >
+                      <button type="button" onClick={() => setCustomNote("")} className={buttonStyles.ghost}>
                         Clear
                       </button>
                     )}
                   </div>
                 </div>
               )}
-            </div>
+            </section>
 
-            {/* Customer Table */}
             <CustomerTable
               customers={allCustomers}
               isLoading={isLoading}
@@ -488,9 +481,6 @@ export default function DashboardPage() {
               onSetSelection={handleSetSelection}
               onSelectAllFiltered={handleSelectAllFiltered}
               onClearSelection={handleClearSelection}
-              onSendSelected={handleSendSelected}
-              isSending={isSending}
-              sendingProgress={sendingProgress}
               onViewInvoices={(id) => setInvoicesCustomerId(id)}
               onViewMonthly={(id) => {
                 setMonthlyCustomerId(id);
@@ -501,261 +491,284 @@ export default function DashboardPage() {
           </div>
         )}
 
-        {/* TAB 2: MONTH-BY-MONTH BREAKDOWN */}
+        {/* TAB 2: MONTHLY BREAKDOWN */}
         {activeTab === "monthly" && (
-          <MonthlyBreakdownPanel
-            customers={allCustomers}
-            selectedCustomerId={monthlyCustomerId}
-            onSelectCustomer={setMonthlyCustomerId}
-            onSelectForSOA={handleSelectForSOA}
-            onError={(msg) => addToast(msg, "error")}
-          />
+          <div className="animate-fade-up">
+            <MonthlyBreakdownPanel
+              customers={allCustomers}
+              selectedCustomerId={monthlyCustomerId}
+              onSelectCustomer={setMonthlyCustomerId}
+              onSelectForSOA={handleSelectForSOA}
+              onError={(msg) => addToast(msg, "error")}
+            />
+          </div>
         )}
 
-        {/* TAB 3: DELIVERY AUDIT & OUTGOING QUEUE */}
+        {/* TAB 3: DELIVERY AUDIT */}
         {activeTab === "audit" && (
-          <div className="bg-white p-6 rounded-2xl border border-slate-200/90 shadow-xs space-y-6">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
-              <div className="flex items-center space-x-2">
-                <div className="w-8 h-8 bg-emerald-50 rounded-lg flex items-center justify-center text-emerald-600 border border-emerald-100">
-                  <ShieldCheck className="w-5 h-5" />
+          <div className="space-y-6 animate-fade-up">
+            {/* Verdict */}
+            <div
+              className={`rounded-xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-4 ring-1 ring-inset ${
+                auditData?.all_emails_sent ? "bg-emerald-50/70 ring-emerald-600/15" : "bg-amber-50/70 ring-amber-600/20"
+              }`}
+            >
+              <div className="flex items-start gap-3">
+                <div
+                  className={`w-9 h-9 rounded-lg flex items-center justify-center flex-shrink-0 ${
+                    auditData?.all_emails_sent ? "bg-emerald-100 text-emerald-700" : "bg-amber-100 text-amber-700"
+                  }`}
+                >
+                  {auditData?.all_emails_sent ? <CheckCircle2 className="w-5 h-5" /> : <AlertTriangle className="w-5 h-5" />}
                 </div>
                 <div>
-                  <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wide">
-                    Odoo Statement Delivery Audit Report
-                  </h3>
-                  <p className="text-xs text-slate-500">
-                    Verification of chatter messages and mail queue for Obaid Gases statements
+                  <h2
+                    className={`text-[14px] font-semibold tracking-tight ${
+                      auditData?.all_emails_sent ? "text-emerald-900" : "text-amber-900"
+                    }`}
+                  >
+                    {auditData?.all_emails_sent ? "Every statement has been sent" : "Some statements still need to go out"}
+                  </h2>
+                  <p className={`mt-0.5 text-[13px] ${auditData?.all_emails_sent ? "text-emerald-800/80" : "text-amber-800/80"}`}>
+                    {auditData?.status_verdict || "Checking Odoo chatter and the mail queue…"}
                   </p>
                 </div>
               </div>
 
-              <div className="flex items-center space-x-2">
-                <button
-                  onClick={handleFlushQueue}
-                  disabled={isFlushing}
-                  className="px-3.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-medium text-xs transition"
-                >
-                  Flush Outgoing Queue
+              <div className="flex items-center gap-2 flex-shrink-0">
+                <button type="button" onClick={handleFlushQueue} disabled={isFlushing} className={buttonStyles.secondary}>
+                  {isFlushing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                  Flush outgoing queue
                 </button>
-                <button
-                  onClick={handleRetryFailed}
-                  disabled={isRetrying}
-                  className="px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-medium text-xs transition"
-                >
-                  Retry Failed
+                <button type="button" onClick={handleRetryFailed} disabled={isRetrying} className={buttonStyles.secondary}>
+                  {isRetrying ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RotateCcw className="w-3.5 h-3.5" />}
+                  Retry failed
                 </button>
               </div>
             </div>
 
-            {/* Verdict Box */}
-            <div
-              className={`p-4 rounded-xl border flex items-center justify-between ${
-                auditData?.all_emails_sent
-                  ? "bg-emerald-50/50 border-emerald-200 text-emerald-900"
-                  : "bg-amber-50/50 border-amber-200 text-amber-900"
-              }`}
-            >
-              <div className="flex items-center space-x-3">
-                <div
-                  className={`w-9 h-9 rounded-full flex items-center justify-center ${
-                    auditData?.all_emails_sent ? "bg-emerald-100 text-emerald-700" : "bg-amber-100 text-amber-700"
-                  }`}
-                >
-                  <Sparkles className="w-5 h-5" />
-                </div>
-                <div>
-                  <h4 className="text-xs font-bold uppercase tracking-wider">
-                    {auditData?.all_emails_sent ? "100% Statements Sent" : "Pending Actions Required"}
-                  </h4>
-                  <p className="text-xs mt-0.5">{auditData?.status_verdict || "Auditing records..."}</p>
-                </div>
-              </div>
-            </div>
-
-            {/* Delivered Cards Grid */}
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider">
-                  Delivered Customers ({auditData?.delivered_customers.length || 0})
-                </h4>
-                <span className="text-[11px] text-emerald-700 font-semibold bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200">
-                  Verified in Odoo chatter
-                </span>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-                {(auditData?.delivered_customers || []).map((c) => {
-                  const emails = parseEmailList(c.email);
-                  return (
-                    <div
-                      key={c.outstanding_id}
-                      className="bg-white rounded-2xl border border-slate-200 p-4.5 shadow-2xs hover:shadow-md transition flex flex-col justify-between"
-                    >
-                      <div>
-                        {/* Card Header */}
-                        <div className="flex items-start justify-between gap-2 mb-2.5">
-                          <div>
-                            <h5 className="font-bold text-slate-900 text-sm leading-snug">
-                              {c.customer_name}
-                            </h5>
-                            <span className="text-[10px] text-slate-400 font-mono">
-                              Account #{c.outstanding_id} &bull; Partner #{c.partner_id}
-                            </span>
-                          </div>
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 flex-shrink-0 flex items-center space-x-1">
-                            <CheckCircle2 className="w-3 h-3" />
-                            <span>Delivered</span>
-                          </span>
-                        </div>
-
-                        {/* Balance & Last Message */}
-                        <div className="flex items-center justify-between p-2.5 bg-slate-50 rounded-xl border border-slate-100 text-xs mb-3">
-                          <div>
-                            <span className="text-[10px] font-semibold text-slate-500 uppercase">
-                              Balance
-                            </span>
-                            <div className="font-bold font-mono text-slate-900">
-                              AED {c.outstanding_balance.toLocaleString("en-US", { minimumFractionDigits: 2 })}
-                            </div>
-                          </div>
-                          <div className="text-right">
-                            <span className="text-[10px] font-semibold text-slate-500 uppercase">
-                              Last Sent
-                            </span>
-                            <div className="font-mono text-slate-600 text-[11px]">
-                              {c.last_message_date ? c.last_message_date.split(" ")[0] : "Verified"}
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* Emails Listed 1 After the Other with ; */}
-                        <div className="space-y-1">
-                          <span className="text-[11px] font-semibold text-slate-600 flex items-center space-x-1">
-                            <Mail className="w-3 h-3 text-slate-400" />
-                            <span>Recipients ({emails.length}):</span>
-                          </span>
-                          <div className="p-2.5 bg-slate-50/80 rounded-xl border border-slate-200/80 font-mono text-xs text-slate-800 space-y-1 max-h-32 overflow-y-auto">
-                            {emails.map((em, idx) => (
-                              <div key={idx} className="break-all font-medium text-slate-800">
-                                {em}<span className="text-teal-600 font-bold ml-0.5">;</span>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Card Actions */}
-                      <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs">
-                        <button
-                          onClick={() => setInvoicesCustomerId(c.outstanding_id)}
-                          className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium text-[11px] transition"
-                        >
-                          Invoices
-                        </button>
-                        <button
-                          onClick={() => setPreviewCustomerId(c.outstanding_id)}
-                          className="px-3 py-1 rounded-lg bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 font-semibold text-[11px] transition"
-                        >
-                          Preview SOA
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Unsent Cards Grid */}
+            {/* Unsent first: it's the actionable list */}
             {(auditData?.not_sent_customers || []).length > 0 && (
-              <div className="space-y-3 pt-4 border-t border-slate-200">
-                <div className="flex items-center justify-between">
-                  <h4 className="text-xs font-bold text-amber-800 uppercase tracking-wider">
-                    Unsent Customers ({auditData?.not_sent_customers.length || 0})
-                  </h4>
-                  <span className="text-[11px] text-amber-800 font-semibold bg-amber-50 px-2.5 py-0.5 rounded-full border border-amber-200">
-                    Action Required
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+              <section className="space-y-3">
+                <AuditHeading dot="bg-amber-500" title="Not sent yet" count={auditData?.not_sent_customers.length || 0} />
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-3">
                   {(auditData?.not_sent_customers || []).map((c) => {
                     const emails = parseEmailList(c.email);
                     return (
-                      <div
+                      <article
                         key={c.outstanding_id}
-                        className="bg-amber-50/20 rounded-2xl border border-amber-200 p-4.5 shadow-2xs flex flex-col justify-between"
+                        className="bg-white rounded-xl ring-1 ring-slate-200/90 shadow-[0_1px_2px_rgb(15_23_42/0.04)] p-4 flex flex-col"
                       >
-                        <div>
-                          <div className="flex items-start justify-between gap-2 mb-2">
-                            <div>
-                              <h5 className="font-bold text-slate-900 text-sm">{c.customer_name}</h5>
-                              <span className="text-[10px] text-slate-400 font-mono">
-                                Account #{c.outstanding_id}
-                              </span>
-                            </div>
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-100 text-amber-800 border border-amber-300">
-                              Unsent
-                            </span>
-                          </div>
-
-                          <div className="p-2.5 bg-white rounded-xl border border-amber-100 text-xs mb-3">
-                            <span className="text-[10px] font-semibold text-slate-500 uppercase">
-                              Balance Due
-                            </span>
-                            <div className="font-bold font-mono text-slate-900">
-                              AED {c.outstanding_balance.toLocaleString("en-US", { minimumFractionDigits: 2 })}
-                            </div>
-                          </div>
-
-                          <div className="space-y-1">
-                            <span className="text-[11px] font-semibold text-slate-600">
-                              Email Recipients:
-                            </span>
-                            {emails.length === 0 ? (
-                              <div className="p-2 rounded-xl bg-rose-50 text-rose-700 text-xs flex items-center space-x-1.5 border border-rose-200">
-                                <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" />
-                                <span>Missing in Odoo</span>
-                              </div>
-                            ) : (
-                              <div className="p-2.5 bg-white rounded-xl border border-amber-200 font-mono text-xs space-y-1 max-h-32 overflow-y-auto">
-                                {emails.map((em, idx) => (
-                                  <div key={idx} className="break-all font-medium text-slate-800">
-                                    {em}<span className="text-teal-600 font-bold ml-0.5">;</span>
-                                  </div>
-                                ))}
-                              </div>
-                            )}
-                          </div>
+                        <AuditCardHeader name={c.customer_name} meta={`#${c.outstanding_id}`} />
+                        <div className="mt-3 text-[16px] font-semibold tracking-tight text-slate-900 tabular">
+                          <span className="text-[11px] font-medium text-slate-400 mr-1">AED</span>
+                          {formatAmount(c.outstanding_balance)}
+                          <span className="ml-1.5 text-[12px] font-normal text-slate-500">balance due</span>
                         </div>
-
-                        <div className="mt-4 pt-3 border-t border-amber-100 flex items-center justify-between">
-                          <button
-                            onClick={() => handleSelectForSOA(c.outstanding_id)}
-                            className="w-full py-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white font-semibold text-xs shadow-2xs transition flex items-center justify-center space-x-1.5"
-                          >
-                            <Send className="w-3.5 h-3.5" />
-                            <span>Select &amp; Dispatch Now</span>
-                          </button>
+                        <div className="mt-3 flex-1">
+                          {emails.length === 0 ? (
+                            <p className="flex items-center gap-1.5 rounded-lg bg-rose-50/70 px-2.5 py-2 text-[12px] text-rose-700">
+                              <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" />
+                              No email in Odoo
+                            </p>
+                          ) : (
+                            <EmailList emails={emails} />
+                          )}
                         </div>
-                      </div>
+                        <button
+                          type="button"
+                          onClick={() => handleSelectForSOA(c.outstanding_id)}
+                          disabled={emails.length === 0}
+                          className={buttonStyles.secondary + " mt-4 w-full"}
+                        >
+                          <Send className="w-3.5 h-3.5" />
+                          Select for dispatch
+                        </button>
+                      </article>
                     );
                   })}
                 </div>
-              </div>
+              </section>
             )}
+
+            <section className="space-y-3">
+              <AuditHeading
+                dot="bg-emerald-500"
+                title="Delivered"
+                count={auditData?.delivered_customers.length || 0}
+                note="Verified in Odoo chatter"
+              />
+              {(auditData?.delivered_customers || []).length === 0 ? (
+                <div className="py-12 flex flex-col items-center text-center bg-white rounded-xl ring-1 ring-slate-200/80">
+                  <div className="w-10 h-10 rounded-xl bg-slate-100 text-slate-400 flex items-center justify-center">
+                    <LayoutGrid className="w-5 h-5" />
+                  </div>
+                  <p className="mt-3 text-[14px] font-medium text-slate-800">
+                    {isLoading ? "Loading delivery records…" : "Nothing delivered in this cycle yet"}
+                  </p>
+                  {!isLoading && (
+                    <p className="mt-1 text-[13px] text-slate-500">
+                      Statements show up here once Odoo logs them in the customer&apos;s chatter.
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-3">
+                  {(auditData?.delivered_customers || []).map((c) => {
+                    const emails = parseEmailList(c.email);
+                    return (
+                      <article
+                        key={c.outstanding_id}
+                        className="bg-white rounded-xl ring-1 ring-slate-200/90 shadow-[0_1px_2px_rgb(15_23_42/0.04)] p-4 flex flex-col"
+                      >
+                        <AuditCardHeader
+                          name={c.customer_name}
+                          meta={`#${c.outstanding_id} · partner ${c.partner_id}`}
+                          sent={c.last_message_date ? c.last_message_date.split(" ")[0] : "Verified"}
+                        />
+                        <div className="mt-3 text-[16px] font-semibold tracking-tight text-slate-900 tabular">
+                          <span className="text-[11px] font-medium text-slate-400 mr-1">AED</span>
+                          {formatAmount(c.outstanding_balance)}
+                        </div>
+                        <div className="mt-3 flex-1">
+                          <EmailList emails={emails} />
+                        </div>
+                        <div className="mt-3 -mx-1.5 -mb-1.5 pt-2 border-t border-slate-100 flex items-center justify-between">
+                          <button type="button" onClick={() => setInvoicesCustomerId(c.outstanding_id)} className={buttonStyles.ghost}>
+                            Invoices
+                          </button>
+                          <button type="button" onClick={() => setPreviewCustomerId(c.outstanding_id)} className={buttonStyles.ghost}>
+                            Preview email
+                          </button>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
           </div>
         )}
       </main>
 
-      {/* Invoices Breakdown Modal */}
+      {/* Floating dispatch bar */}
+      {showDispatchBar && (
+        <div className="fixed inset-x-0 bottom-4 z-40 px-4 pointer-events-none">
+          <div
+            role="region"
+            aria-label="Dispatch selected statements"
+            className="pointer-events-auto mx-auto max-w-3xl flex flex-col sm:flex-row sm:items-center gap-3 rounded-2xl bg-slate-900 text-white pl-5 pr-2.5 py-2.5 shadow-[0_20px_48px_-12px_rgb(15_23_42/0.55)] ring-1 ring-white/10 animate-pop-in"
+          >
+            <div className="flex-1 min-w-0">
+              <div className="text-[14px] font-medium">
+                {isSending && sendingProgress ? (
+                  <>
+                    Sending <span className="tabular">{sendingProgress.current}</span> of{" "}
+                    <span className="tabular">{sendingProgress.total}</span>…
+                  </>
+                ) : (
+                  <>
+                    <span className="tabular">{selectedIds.size}</span> selected
+                    <span className="text-white/50"> · </span>
+                    <span className="tabular text-white/80">AED {formatAmount(selectedTotal)}</span>
+                  </>
+                )}
+              </div>
+              {isSending && sendingProgress ? (
+                <div className="mt-1.5 h-1 rounded-full bg-white/10 overflow-hidden">
+                  <div
+                    className="h-full bg-teal-400 transition-[width] duration-300"
+                    style={{ width: `${(sendingProgress.current / sendingProgress.total) * 100}%` }}
+                  />
+                </div>
+              ) : (
+                <div className="mt-0.5 flex items-center gap-1.5 text-[12.5px] text-white/60 truncate">
+                  <span className={`w-1.5 h-1.5 rounded-full flex-shrink-0 ${TEMPLATE_SEVERITY[selectedTemplate]}`} />
+                  <span className="truncate">
+                    {selectedTemplateInfo.name}
+                    {customNote.trim() ? " · with note" : ""}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              {!isSending && (
+                <button
+                  type="button"
+                  onClick={handleClearSelection}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-[13px] font-medium text-white/70 hover:text-white hover:bg-white/10 transition"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  Clear
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleSendSelected}
+                disabled={selectedIds.size === 0 || isSending}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-teal-500 hover:bg-teal-400 active:translate-y-px disabled:opacity-60 disabled:cursor-not-allowed text-slate-950 text-[13px] font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-300"
+              >
+                {isSending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                {isSending ? "Sending" : "Send statements"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Send confirmation */}
+      <Dialog
+        open={confirmOpen}
+        onClose={() => setConfirmOpen(false)}
+        size="max-w-md"
+        icon={<Mail className="w-[18px] h-[18px]" />}
+        title={`Send ${selectedIds.size} statement${selectedIds.size === 1 ? "" : "s"}?`}
+        description="Each company gets the email with the official statement PDF attached, and it is logged in Odoo."
+        footer={
+          <>
+            <button type="button" onClick={() => setConfirmOpen(false)} className={buttonStyles.secondary}>
+              Cancel
+            </button>
+            <button type="button" onClick={confirmAndSend} className={buttonStyles.primary} autoFocus>
+              <Send className="w-3.5 h-3.5" />
+              Send now
+            </button>
+          </>
+        }
+      >
+        <dl className="px-6 py-4 text-[13px] space-y-2">
+          <div className="flex justify-between gap-4">
+            <dt className="text-slate-500">Template</dt>
+            <dd className="flex items-center gap-1.5 font-medium text-slate-900 text-right">
+              <span className={`w-2 h-2 rounded-full ${TEMPLATE_SEVERITY[selectedTemplate]}`} />
+              {selectedTemplateInfo.name}
+              <span className="font-mono text-[11.5px] text-slate-400">#{selectedTemplateInfo.template_id}</span>
+            </dd>
+          </div>
+          <div className="flex justify-between gap-4">
+            <dt className="text-slate-500">Companies</dt>
+            <dd className="font-medium text-slate-900 tabular">{selectedIds.size}</dd>
+          </div>
+          <div className="flex justify-between gap-4">
+            <dt className="text-slate-500">Combined balance</dt>
+            <dd className="font-medium text-slate-900 tabular">AED {formatAmount(selectedTotal)}</dd>
+          </div>
+          {customNote.trim() && (
+            <div className="pt-2 border-t border-slate-100">
+              <dt className="text-slate-500">Note</dt>
+              <dd className="mt-0.5 text-slate-700">{customNote.trim()}</dd>
+            </div>
+          )}
+        </dl>
+      </Dialog>
+
       <InvoicesModal
         outstandingId={invoicesCustomerId}
         onClose={() => setInvoicesCustomerId(null)}
         onError={(msg) => addToast(msg, "error")}
       />
 
-      {/* Email Preview Modal */}
       <EmailPreviewModal
         customer={previewCustomer}
         template={selectedTemplate}
@@ -763,8 +776,56 @@ export default function DashboardPage() {
         onClose={() => setPreviewCustomerId(null)}
       />
 
-      {/* Toast Notification Container */}
       <Toast toasts={toasts} onDismiss={dismissToast} />
+    </div>
+  );
+}
+
+function AuditHeading({ dot, title, count, note }: { dot: string; title: string; count: number; note?: string }) {
+  return (
+    <div className="flex items-center justify-between gap-3 px-1">
+      <h3 className="flex items-center gap-2 text-[14px] font-semibold tracking-tight text-slate-900">
+        <span className={`w-2 h-2 rounded-full ${dot}`} />
+        {title}
+        <span className="font-normal text-slate-400 tabular">{count}</span>
+      </h3>
+      {note && <span className="text-[12.5px] text-slate-500">{note}</span>}
+    </div>
+  );
+}
+
+function AuditCardHeader({ name, meta, sent }: { name: string; meta: string; sent?: string }) {
+  return (
+    <div className="flex items-start justify-between gap-3">
+      <div className="min-w-0">
+        <h4 className="text-[14px] font-semibold leading-snug tracking-tight text-slate-900 line-clamp-2">{name}</h4>
+        <p className="mt-0.5 text-[11.5px] text-slate-400 font-mono">{meta}</p>
+      </div>
+      {sent && (
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-600/15 whitespace-nowrap tabular">
+          <CheckCircle2 className="w-3 h-3" />
+          {sent}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function EmailList({ emails }: { emails: string[] }) {
+  return (
+    <div>
+      <div className="flex items-center gap-1.5 mb-1 text-[12px] font-medium text-slate-600">
+        <Mail className="w-3.5 h-3.5 text-slate-400" />
+        Recipients <span className="text-slate-400 tabular">{emails.length}</span>
+      </div>
+      <ul className="scroll-quiet max-h-28 overflow-y-auto space-y-0.5 font-mono text-[11.5px] text-slate-700">
+        {emails.map((em, idx) => (
+          <li key={idx} className="break-all leading-relaxed">
+            {em}
+            <span className="text-teal-600">;</span>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

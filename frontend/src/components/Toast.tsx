@@ -25,35 +25,31 @@ export function Toast({ toasts, onDismiss }: ToastProps) {
     return () => clearTimeout(timer);
   }, [toasts, onDismiss]);
 
-  if (toasts.length === 0) return null;
-
   return (
-    <div className="fixed bottom-5 right-5 z-50 flex flex-col space-y-2 max-w-md w-full pointer-events-none">
+    <div
+      aria-live="polite"
+      className="fixed bottom-5 right-5 z-[60] flex flex-col gap-2 max-w-sm w-[calc(100%-2.5rem)] pointer-events-none"
+    >
       {toasts.map((t) => {
-        const bg =
-          t.type === "success"
-            ? "bg-emerald-900 border-emerald-700 text-emerald-100"
-            : t.type === "error"
-            ? "bg-rose-900 border-rose-700 text-rose-100"
-            : "bg-slate-900 border-slate-700 text-slate-100";
-
-        const Icon =
-          t.type === "success" ? CheckCircle2 : t.type === "error" ? AlertCircle : Info;
+        const Icon = t.type === "success" ? CheckCircle2 : t.type === "error" ? AlertCircle : Info;
+        const iconColor =
+          t.type === "success" ? "text-emerald-600" : t.type === "error" ? "text-rose-600" : "text-slate-500";
 
         return (
           <div
             key={t.id}
-            className={`pointer-events-auto flex items-center justify-between p-3.5 rounded-xl border shadow-xl backdrop-blur-md transition-all duration-300 ${bg}`}
+            role={t.type === "error" ? "alert" : "status"}
+            className="pointer-events-auto flex items-start gap-3 p-3.5 rounded-xl bg-white ring-1 ring-slate-900/10 shadow-[0_12px_32px_-8px_rgb(15_23_42/0.25)] animate-pop-in"
           >
-            <div className="flex items-center space-x-2.5">
-              <Icon className="w-5 h-5 flex-shrink-0" />
-              <p className="text-xs font-medium leading-relaxed">{t.message}</p>
-            </div>
+            <Icon className={`w-[18px] h-[18px] mt-px flex-shrink-0 ${iconColor}`} />
+            <p className="flex-1 text-[13px] leading-snug text-slate-700">{t.message}</p>
             <button
+              type="button"
               onClick={() => onDismiss(t.id)}
-              className="ml-3 text-slate-400 hover:text-white transition flex-shrink-0"
+              aria-label="Dismiss notification"
+              className="-m-1 p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition flex-shrink-0"
             >
-              <X className="w-4 h-4" />
+              <X className="w-3.5 h-3.5" />
             </button>
           </div>
         );
