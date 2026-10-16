@@ -149,6 +149,10 @@ export default function DashboardPage() {
     });
   }, []);
 
+  const handleSetSelection = useCallback((ids: number[]) => {
+    setSelectedIds(new Set(ids));
+  }, []);
+
   const handleSelectAllFiltered = useCallback((filteredIds: number[]) => {
     setSelectedIds((prev) => {
       const next = new Set(prev);
@@ -481,6 +485,7 @@ export default function DashboardPage() {
               selectedIds={selectedIds}
               periodLabel={auditData?.period_label}
               onToggleCustomer={handleToggleCustomer}
+              onSetSelection={handleSetSelection}
               onSelectAllFiltered={handleSelectAllFiltered}
               onClearSelection={handleClearSelection}
               onSendSelected={handleSendSelected}

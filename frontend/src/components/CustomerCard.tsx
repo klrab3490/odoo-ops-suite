@@ -51,7 +51,9 @@ export function CustomerCard({
       onClick={() => {
         if (emails.length > 0) onToggle(customer.outstanding_id);
       }}
-      className={`bg-white rounded-2xl border-2 transition-all duration-150 p-5 flex flex-col justify-between shadow-xs hover:shadow-md cursor-pointer ${
+      className={`bg-white rounded-2xl border-2 transition-all duration-150 p-5 flex flex-col justify-between shadow-xs hover:shadow-md ${
+        emails.length === 0 ? "cursor-not-allowed opacity-85" : "cursor-pointer"
+      } ${
         isSelected
           ? "border-teal-600 ring-2 ring-teal-600/20 bg-teal-50/10"
           : "border-slate-200/90 hover:border-slate-300"
@@ -65,11 +67,16 @@ export function CustomerCard({
               type="checkbox"
               checked={isSelected}
               disabled={emails.length === 0}
+              onClick={(e) => {
+                e.stopPropagation();
+              }}
               onChange={(e) => {
                 e.stopPropagation();
-                onToggle(customer.outstanding_id);
+                if (emails.length > 0) {
+                  onToggle(customer.outstanding_id);
+                }
               }}
-              className="mt-1 rounded border-slate-300 text-teal-600 focus:ring-teal-500 h-4 w-4 disabled:opacity-40 flex-shrink-0"
+              className="mt-1 rounded border-slate-300 text-teal-600 focus:ring-teal-500 h-4 w-4 disabled:opacity-40 flex-shrink-0 cursor-pointer"
             />
             <div>
               <h3 className="font-bold text-slate-900 text-sm leading-snug">
@@ -211,7 +218,10 @@ export function CustomerCard({
               <span>Missing in Odoo &bull; cannot receive statement</span>
             </div>
           ) : (
-            <div className="p-3 bg-slate-50 rounded-xl border border-slate-200/90 font-mono text-xs text-slate-700 space-y-1 max-h-36 overflow-y-auto">
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="p-3 bg-slate-50 rounded-xl border border-slate-200/90 font-mono text-xs text-slate-700 space-y-1 max-h-36 overflow-y-auto cursor-text"
+            >
               {emails.map((em, idx) => (
                 <div key={idx} className="flex items-center justify-between group">
                   <span className="break-all font-medium text-slate-800">
@@ -225,7 +235,10 @@ export function CustomerCard({
       </div>
 
       {/* Card Action Footer */}
-      <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between gap-1.5">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between gap-1.5"
+      >
         <div className="flex items-center space-x-1.5">
           <button
             type="button"

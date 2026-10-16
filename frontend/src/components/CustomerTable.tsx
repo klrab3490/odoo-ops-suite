@@ -22,6 +22,7 @@ interface CustomerTableProps {
   selectedIds: Set<number>;
   periodLabel?: string;
   onToggleCustomer: (id: number) => void;
+  onSetSelection?: (ids: number[]) => void;
   onSelectAllFiltered: (filteredIds: number[]) => void;
   onClearSelection: () => void;
   onSendSelected: () => void;
@@ -38,6 +39,7 @@ export function CustomerTable({
   selectedIds,
   periodLabel,
   onToggleCustomer,
+  onSetSelection,
   onSelectAllFiltered,
   onClearSelection,
   onSendSelected,
@@ -131,19 +133,35 @@ export function CustomerTable({
     if (allFilteredSelected) {
       onClearSelection();
     } else {
-      const ids = filteredCustomers.filter((c) => c.email).map((c) => c.outstanding_id);
-      onSelectAllFiltered(ids);
+      const ids = filteredCustomers.filter((c) => Boolean(c.email)).map((c) => c.outstanding_id);
+      if (onSetSelection) {
+        onSetSelection(ids);
+      } else {
+        onSelectAllFiltered(ids);
+      }
     }
   };
 
   const handleSelectOverdueOnly = () => {
-    const ids = customers.filter((c) => (c.overdue_amount || 0) > 0 && c.email).map((c) => c.outstanding_id);
-    onSelectAllFiltered(ids);
+    const ids = customers
+      .filter((c) => (c.overdue_amount || 0) > 0 && Boolean(c.email))
+      .map((c) => c.outstanding_id);
+    if (onSetSelection) {
+      onSetSelection(ids);
+    } else {
+      onSelectAllFiltered(ids);
+    }
   };
 
   const handleSelectUnsentOnly = () => {
-    const ids = customers.filter((c) => !c.is_delivered && c.email).map((c) => c.outstanding_id);
-    onSelectAllFiltered(ids);
+    const ids = customers
+      .filter((c) => c.status === "unsent" && Boolean(c.email))
+      .map((c) => c.outstanding_id);
+    if (onSetSelection) {
+      onSetSelection(ids);
+    } else {
+      onSelectAllFiltered(ids);
+    }
   };
 
   return (
@@ -288,9 +306,14 @@ export function CustomerTable({
         <div className="flex items-center flex-wrap gap-1.5 text-xs">
           <button
             type="button"
-            onClick={() =>
-              onSelectAllFiltered(filteredCustomers.filter((c) => c.email).map((c) => c.outstanding_id))
-            }
+            onClick={() => {
+              const ids = filteredCustomers.filter((c) => Boolean(c.email)).map((c) => c.outstanding_id);
+              if (onSetSelection) {
+                onSetSelection(ids);
+              } else {
+                onSelectAllFiltered(ids);
+              }
+            }}
             className="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 font-medium text-slate-700 transition"
           >
             Select All Filtered
