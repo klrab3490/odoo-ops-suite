@@ -379,16 +379,20 @@ class EmailTrackerService:
         note_html = ""
         if custom_note:
             note_html = f"""
-            <div style="background-color: #EBF8FF; border-left: 4px solid #3182CE; padding: 10px 14px; margin: 14px 0; font-size: 13px; color: #2B6CB0;">
+            <br/>
+            <div style="background-color: #EBF8FF; border-left: 4px solid #3182CE; padding: 10px 14px; margin: 10px 0; font-size: 13px; color: #2B6CB0;">
                 <strong>Special Note from Accounts:</strong><br/>
                 {custom_note}
             </div>
             """
 
+        # Format partner name greeting (handles both resolved partner name and QWeb tag)
+        greeting_line = f"Dear {partner_name},"
+
         return f"""<div style="margin: 2px; padding: 2px;" data-oe-version="1.2">
     {badge_html}
     <p style="margin: 2px; padding: 2px; font-size: 14px;">
-        Dear {partner_name},
+        {greeting_line}
         <br/><br/>
     </p>
     <p style="margin: 2px; padding: 2px; font-size: 14px;">
@@ -414,7 +418,7 @@ class EmailTrackerService:
             <strong>Rahul A B,</strong><br/>
             Finance Department,<br/>
             <strong>Obaid Gases LLC</strong><br/>
-            <span style="display:inline-block; width:11px; height:14px; vertical-align:text-bottom"><img src="https://obaidgases.odoo-18.com/web_editor/font_to_img/61589/rgb(73%2C80%2C87)/rgb(255%2C255%2C255)/11x14" width="11" height="14" alt="phone" style="vertical-align:unset; margin:0px"/></span>+971523535577<br/>
+            +971523535577<br/>
             <a href="https://www.obaidgases.com" style="color: #008f8c; text-decoration: none;">https://www.obaidgases.com</a>
         </p>
     </div>
@@ -477,21 +481,21 @@ class EmailTrackerService:
         # - It wraps the email in mail.mail_notification_light (white card with Obaid Gases logo)
         # - auto_delete: False preserves the email in Odoo's mail records and partner chatter
         # - It returns the integer mail_id (preventing XML-RPC None-marshaling faults)
+        # 3. Render body_html matching Template 25 with customer's resolved name
+        body_html = self.render_customized_html_body(
+            partner_name=rec["name"],
+            outstanding_amount=rec["outstanding_amount"],
+            reminder_level=reminder_level,
+            custom_note=custom_note,
+        )
+
         email_values: Dict[str, Any] = {
             "subject": subject,
+            "body_html": body_html,
             "email_to": recipient,
+            "reply_to": "obaidgases@gmail.com",
             "auto_delete": False,
         }
-
-        # If a custom note is entered, supply updated body_html with the note injected cleanly
-        if custom_note:
-            body_html = self.render_customized_html_body(
-                partner_name=rec["name"],
-                outstanding_amount=rec["outstanding_amount"],
-                reminder_level=reminder_level,
-                custom_note=custom_note,
-            )
-            email_values["body_html"] = body_html
 
         partner_ref_id = rec["partner_id"][0] if rec.get("partner_id") else None
         if partner_ref_id:
@@ -544,7 +548,7 @@ class EmailTrackerService:
                 limit=1,
             )
             sample_body = self.render_customized_html_body(
-                partner_name="${object.partner_id.name}",
+                partner_name='<t t-esc="object.partner_id.name or object.name"/>',
                 outstanding_amount=0.0,
                 reminder_level=level,
             )
@@ -554,8 +558,10 @@ class EmailTrackerService:
                 "model_id": self.odoo.search_read("ir.model", [("model", "=", "partner.outstanding")], ["id"])[0]["id"],
                 "subject": cfg["subject"],
                 "body_html": sample_body,
-                "email_to": "${(object.email or object.partner_id.email or '')|safe}",
+                "partner_to": "{{ object.partner_id.id }}",
+                "reply_to": "obaidgases@gmail.com",
                 "report_template_ids": [(6, 0, report_template_ids)],
+                "auto_delete": False,
             }
             if existing:
                 self.odoo.execute_kw("mail.template", "write", [[existing[0]["id"]], vals])
