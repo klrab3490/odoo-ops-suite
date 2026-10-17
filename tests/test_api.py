@@ -168,6 +168,8 @@ class TestOdooAPI(unittest.TestCase):
             }],
             # 2. template check
             [{"id": 28}],
+            # 3. partner email resolution
+            [{"id": 101, "email": "ap@hotelajman.com"}],
         ]
         mock_odoo.execute_kw.return_value = 54321
 
@@ -227,6 +229,8 @@ class TestOdooAPI(unittest.TestCase):
             }],
             # 2. template check for template_id 30
             [{"id": 30}],
+            # 3. partner email resolution
+            [{"id": 101, "email": "ap@hotelajman.com"}],
         ]
         mock_odoo.execute_kw.return_value = 65432
 
@@ -262,6 +266,8 @@ class TestOdooAPI(unittest.TestCase):
             }],
             # 2. template check for template_id 31
             [{"id": 31}],
+            # 3. partner email resolution
+            [{"id": 101, "email": "ap@hotelajman.com"}],
         ]
         mock_odoo.execute_kw.return_value = 76543
 
@@ -510,6 +516,156 @@ class TestOdooAPI(unittest.TestCase):
         self.assertEqual(audit["current_customers"][0]["outstanding_id"], 2)
         self.assertEqual(audit["current_customers"][0]["status"], "current")
         self.assertFalse(audit["current_customers"][0]["has_invoice_over_30_days"])
+
+
+    def test_companies_endpoints(self):
+        from unittest.mock import patch
+        with patch("app.routers.companies.odoo_client") as mock_client:
+            mock_client.search_read.return_value = [{
+                "id": 1,
+                "name": "Obaid Gases LLC",
+                "email": False,
+                "phone": "+971500000000",
+                "mobile": False,
+                "website": "https://www.obaidgases.com",
+                "vat": "100284395900003",
+                "company_registry": False,
+                "street": "Al- Rawda 2",
+                "street2": False,
+                "city": "Ajman",
+                "zip": "13480",
+                "state_id": [547, "Ajman (AE)"],
+                "country_id": [2, "United Arab Emirates"],
+                "currency_id": [128, "AED"],
+            }]
+            mock_client.write.return_value = True
+
+            # 1. GET /api/v1/companies
+            resp = self.client.get("/api/v1/companies")
+            self.assertEqual(resp.status_code, 200)
+            data = resp.json()
+            self.assertEqual(len(data), 1)
+            self.assertEqual(data[0]["name"], "Obaid Gases LLC")
+            self.assertIsNone(data[0]["email"])
+
+            # 2. GET /api/v1/companies/1
+            resp_one = self.client.get("/api/v1/companies/1")
+            self.assertEqual(resp_one.status_code, 200)
+            self.assertEqual(resp_one.json()["vat"], "100284395900003")
+
+            # 3. PUT /api/v1/companies/1
+            resp_update = self.client.put("/api/v1/companies/1", json={
+                "phone": "+971511111111",
+                "email": "finance@obaidgases.com",
+            })
+            self.assertEqual(resp_update.status_code, 200)
+            mock_client.write.assert_called_once()
+
+    def test_pricelists_endpoints(self):
+        from unittest.mock import patch
+        with patch("app.routers.pricelists.odoo_client") as mock_client:
+            def fake_search_read(model, domain=None, fields=None, **kwargs):
+                if model == "product.pricelist":
+                    return [{
+                        "id": 1,
+                        "name": "Default Pricelist",
+                        "active": True,
+                        "currency_id": [128, "AED"],
+                        "company_id": [1, "Obaid Gases LLC"],
+                        "item_ids": [10, 11],
+                    }]
+                elif model == "res.partner":
+                    return [{
+                        "id": 50,
+                        "name": "Sample Customer LLC",
+                        "is_company": True,
+                        "email": "customer@example.com",
+                        "phone": "+971501234567",
+                        "mobile": False,
+                        "street": "123 Industrial Area",
+                        "street2": False,
+                        "city": "Sharjah",
+                        "zip": "00000",
+                        "state_id": False,
+                        "country_id": [2, "United Arab Emirates"],
+                        "specific_property_product_pricelist": [1, "Default Pricelist"],
+                    }]
+                elif model == "product.pricelist.item":
+                    return [{
+                        "id": 10,
+                        "pricelist_id": [1, "Default Pricelist"],
+                        "applied_on": "1_product",
+                        "product_tmpl_id": [145, "[DICE] Dry Ice"],
+                        "product_id": False,
+                        "categ_id": False,
+                        "min_quantity": 1.0,
+                        "compute_price": "fixed",
+                        "fixed_price": 25.0,
+                        "percent_price": 0.0,
+                        "price_discount": 0.0,
+                        "date_start": False,
+                        "date_end": False,
+                        "display_name": "[DICE] Dry Ice",
+                    }]
+                return []
+
+            mock_client.search_read.side_effect = fake_search_read
+            mock_client.write.return_value = True
+            mock_client.unlink.return_value = True
+
+            # 1. GET /api/v1/pricelists
+            resp = self.client.get("/api/v1/pricelists")
+            self.assertEqual(resp.status_code, 200)
+            pls = resp.json()
+            self.assertEqual(len(pls), 1)
+            self.assertEqual(pls[0]["items_count"], 2)
+            self.assertEqual(pls[0]["partner_name"], "Sample Customer LLC")
+            self.assertEqual(pls[0]["partner_email"], "customer@example.com")
+
+            # 2. GET /api/v1/pricelists/1
+            resp_detail = self.client.get("/api/v1/pricelists/1")
+            self.assertEqual(resp_detail.status_code, 200)
+            detail = resp_detail.json()
+            self.assertEqual(detail["name"], "Default Pricelist")
+            self.assertEqual(len(detail["items"]), 1)
+            self.assertEqual(detail["items"][0]["product_code"], "DICE")
+            self.assertEqual(detail["items"][0]["product_name"], "Dry Ice")
+            self.assertEqual(detail["items"][0]["fixed_price"], 25.0)
+            self.assertIsNotNone(detail["partner"])
+            self.assertEqual(detail["partner"]["email"], "customer@example.com")
+            self.assertEqual(detail["partner"]["city"], "Sharjah")
+
+            # 3. PUT /api/v1/pricelists/1/partner
+            resp_partner = self.client.put(
+                "/api/v1/pricelists/1/partner",
+                json={
+                    "partner_id": 50,
+                    "email": "updated@example.com",
+                    "city": "Dubai",
+                    "street": "Al Quoz",
+                },
+            )
+            self.assertEqual(resp_partner.status_code, 200)
+            mock_client.write.assert_called()
+
+            # 4. POST /api/v1/pricelists (Create)
+            mock_client.create.return_value = 99
+            resp_create = self.client.post(
+                "/api/v1/pricelists",
+                json={"name": "New Test Pricelist", "currency_id": 128, "partner_id": 50},
+            )
+            self.assertEqual(resp_create.status_code, 200)
+            mock_client.create.assert_called()
+
+            # 5. GET /api/v1/pricelists/currencies/options
+            resp_curr = self.client.get("/api/v1/pricelists/currencies/options")
+            self.assertEqual(resp_curr.status_code, 200)
+
+            # 6. DELETE /api/v1/pricelists/1 (Delete)
+            resp_del = self.client.delete("/api/v1/pricelists/1")
+            self.assertEqual(resp_del.status_code, 200)
+            self.assertTrue(resp_del.json()["success"])
+            mock_client.unlink.assert_called()
 
 
 if __name__ == "__main__":

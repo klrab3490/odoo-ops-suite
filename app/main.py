@@ -9,6 +9,8 @@ from app.routers import (
     customers_router,
     soa_router,
     email_tracker_router,
+    companies_router,
+    pricelists_router,
 )
 
 # Configure logging
@@ -76,6 +78,8 @@ app.include_router(health_router, prefix=settings.API_V1_PREFIX)
 app.include_router(customers_router, prefix=settings.API_V1_PREFIX)
 app.include_router(soa_router, prefix=settings.API_V1_PREFIX)
 app.include_router(email_tracker_router, prefix=settings.API_V1_PREFIX)
+app.include_router(companies_router, prefix=settings.API_V1_PREFIX)
+app.include_router(pricelists_router, prefix=settings.API_V1_PREFIX)
 
 
 from fastapi.responses import HTMLResponse

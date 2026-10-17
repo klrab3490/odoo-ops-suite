@@ -2,10 +2,14 @@ from .health import router as health_router
 from .customers import router as customers_router
 from .soa import router as soa_router
 from .email_tracker import router as email_tracker_router
+from .companies import router as companies_router
+from .pricelists import router as pricelists_router
 
 __all__ = [
     "health_router",
     "customers_router",
     "soa_router",
     "email_tracker_router",
+    "companies_router",
+    "pricelists_router",
 ]

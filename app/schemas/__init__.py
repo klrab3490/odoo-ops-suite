@@ -12,6 +12,26 @@ from .email import (
     BatchSOAResponse,
 )
 
+from .company import (
+    CompanyResponse,
+    CompanyUpdate,
+    LocationItem,
+    LocationMetadataResponse,
+)
+from .pricelist import (
+    PricelistItemResponse,
+    PricelistItemCreate,
+    PricelistItemUpdate,
+    PricelistSummary,
+    PricelistDetailResponse,
+    PricelistCreate,
+    PricelistUpdate,
+    ProductOption,
+    PricelistPartnerInfo,
+    PricelistPartnerUpdate,
+    CustomerOption,
+)
+
 __all__ = [
     "CustomerSummary",
     "InvoiceItem",
@@ -22,4 +42,19 @@ __all__ = [
     "BatchSOARequest",
     "SOASendResult",
     "BatchSOAResponse",
+    "CompanyResponse",
+    "CompanyUpdate",
+    "LocationItem",
+    "LocationMetadataResponse",
+    "PricelistItemResponse",
+    "PricelistItemCreate",
+    "PricelistItemUpdate",
+    "PricelistSummary",
+    "PricelistDetailResponse",
+    "PricelistCreate",
+    "PricelistUpdate",
+    "ProductOption",
+    "PricelistPartnerInfo",
+    "PricelistPartnerUpdate",
+    "CustomerOption",
 ]

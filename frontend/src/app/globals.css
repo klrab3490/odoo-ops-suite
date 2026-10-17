@@ -50,7 +50,8 @@ h4 {
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    /* `none` (not translateY(0)) so the finished animation doesn't leave a containing block */
+    transform: none;
   }
 }
 

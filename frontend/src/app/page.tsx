@@ -7,6 +7,8 @@ import { CustomerTable } from "@/components/CustomerTable";
 import { MonthlyBreakdownPanel } from "@/components/MonthlyBreakdownPanel";
 import { InvoicesModal } from "@/components/InvoicesModal";
 import { EmailPreviewModal } from "@/components/EmailPreviewModal";
+import { CompanyView } from "@/components/CompanyView";
+import { PriceListsView } from "@/components/PriceListsView";
 import { Toast, ToastMessage, ToastType } from "@/components/Toast";
 import { AuditResponse, CustomerAuditItem, ReminderLevel } from "@/types/odoo";
 import { REMINDER_TEMPLATES } from "@/lib/templates";
@@ -20,6 +22,8 @@ import {
   Send,
   CalendarRange,
   ShieldCheck,
+  Building2,
+  Tag,
   MessageSquareQuote,
   Mail,
   CheckCircle2,
@@ -54,7 +58,7 @@ export default function DashboardPage() {
   const [isLoading, setIsLoading] = useState(true);
 
   // Active Main Tab
-  const [activeTab, setActiveTab] = useState<"dispatcher" | "monthly" | "audit">("dispatcher");
+  const [activeTab, setActiveTab] = useState<"dispatcher" | "monthly" | "audit" | "company" | "pricelists">("dispatcher");
 
   // Template and Customization
   const [selectedTemplate, setSelectedTemplate] = useState<ReminderLevel>("standard");
@@ -292,6 +296,8 @@ export default function DashboardPage() {
     { id: "dispatcher" as const, label: "Dispatch", Icon: Send, badge: allCustomers.length },
     { id: "monthly" as const, label: "Monthly breakdown", Icon: CalendarRange },
     { id: "audit" as const, label: "Delivery audit", Icon: ShieldCheck, dot: auditData?.all_emails_sent ? "bg-emerald-500" : "bg-amber-500" },
+    { id: "company" as const, label: "Company data", Icon: Building2 },
+    { id: "pricelists" as const, label: "Price lists", Icon: Tag },
   ];
 
   const showDispatchBar = activeTab === "dispatcher" && (selectedIds.size > 0 || isSending);
@@ -313,10 +319,18 @@ export default function DashboardPage() {
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
           <div>
             <h1 className="text-[24px] font-semibold tracking-tight text-slate-900 leading-tight">
-              Statements of account
+              {activeTab === "company"
+                ? "Company profile & details"
+                : activeTab === "pricelists"
+                ? "Price lists & product rates"
+                : "Statements of account"}
             </h1>
             <p className="mt-1 text-[13.5px] text-slate-500">
-              {auditData?.period_label ? (
+              {activeTab === "company"
+                ? "View and edit your company information, TRN, contact, and legal address directly in Odoo"
+                : activeTab === "pricelists"
+                ? "View, edit, and add custom customer price lists and product rates directly in Odoo"
+                : auditData?.period_label ? (
                 <>
                   Statement cycle: <span className="text-slate-700 font-medium">{auditData.period_label}</span>
                 </>
@@ -326,26 +340,30 @@ export default function DashboardPage() {
             </p>
           </div>
 
-          <div className="flex items-center p-0.5 rounded-lg bg-slate-200/60 self-start sm:self-auto" role="group" aria-label="Statement cycle">
-            {PERIODS.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                onClick={() => setPeriod(p.id)}
-                aria-pressed={period === p.id}
-                className={`px-3 py-1.5 rounded-md text-[13px] font-medium transition ${
-                  period === p.id
-                    ? "bg-white text-slate-900 shadow-[0_1px_2px_rgb(15_23_42/0.12)]"
-                    : "text-slate-600 hover:text-slate-900"
-                }`}
-              >
-                {p.label}
-              </button>
-            ))}
-          </div>
+          {(activeTab === "dispatcher" || activeTab === "monthly" || activeTab === "audit") && (
+            <div className="flex items-center p-0.5 rounded-lg bg-slate-200/60 self-start sm:self-auto" role="group" aria-label="Statement cycle">
+              {PERIODS.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => setPeriod(p.id)}
+                  aria-pressed={period === p.id}
+                  className={`px-3 py-1.5 rounded-md text-[13px] font-medium transition ${
+                    period === p.id
+                      ? "bg-white text-slate-900 shadow-[0_1px_2px_rgb(15_23_42/0.12)]"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
-        <StatsCards summary={auditData?.summary || null} customers={allCustomers} isLoading={isLoading} />
+        {(activeTab === "dispatcher" || activeTab === "monthly" || activeTab === "audit") && (
+          <StatsCards summary={auditData?.summary || null} customers={allCustomers} isLoading={isLoading} />
+        )}
 
         {/* Tabs */}
         <div className="border-b border-slate-200" role="tablist" aria-label="Workspace">
@@ -647,6 +665,20 @@ export default function DashboardPage() {
                 </div>
               )}
             </section>
+          </div>
+        )}
+
+        {/* TAB 4: COMPANY PROFILE */}
+        {activeTab === "company" && (
+          <div className="animate-fade-up">
+            <CompanyView onToast={addToast} />
+          </div>
+        )}
+
+        {/* TAB 5: PRICE LISTS */}
+        {activeTab === "pricelists" && (
+          <div className="animate-fade-up">
+            <PriceListsView onToast={addToast} />
           </div>
         )}
       </main>

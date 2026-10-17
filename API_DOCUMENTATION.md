@@ -368,7 +368,97 @@ curl -X POST "http://localhost:9000/api/v1/emails/retry-failed"
 
 ---
 
-### 3.5 System Health & Odoo Connection
+### 3.5 Company Profile Management
+
+#### `GET /api/v1/companies`
+Retrieve all companies configured in Odoo with full details (name, email, phone, mobile, website, TRN/VAT, company registry, address, currency).
+
+#### `GET /api/v1/companies/{company_id}`
+Retrieve a single company profile by its Odoo `res.company` ID.
+
+#### `PUT /api/v1/companies/{company_id}`
+Update company profile fields in Odoo (name, email, phone, mobile, website, vat, registry, street, street2, city, zip, state_id, country_id).
+
+**Sample Request Body (`PUT /api/v1/companies/1`):**
+```json
+{
+  "name": "Obaid Gases LLC",
+  "phone": "+971 6 743 4444",
+  "email": "info@obaidgases.com",
+  "website": "https://www.obaidgases.com",
+  "vat": "100284395900003",
+  "city": "Ajman"
+}
+```
+
+---
+
+### 3.6 Price List & Pricing Rules Management
+
+#### `GET /api/v1/pricelists`
+Retrieve all customer price lists with their active status, currency, and count of configured pricing rules.
+- Optional query parameter: `search=hotel`, `active_only=true`.
+
+#### `GET /api/v1/pricelists/{pricelist_id}`
+Retrieve full details of a specific price list along with all its active pricing rules and rates for products.
+
+#### `POST /api/v1/pricelists`
+Create a new customer price list in Odoo with optional currency and direct customer linkage.
+```json
+{
+  "name": "Grand Millennium Hotel (AED)",
+  "currency_id": 128,
+  "partner_id": 205
+}
+```
+
+#### `DELETE /api/v1/pricelists/{pricelist_id}`
+Permanently delete a price list from Odoo. Disassociates any linked customers (`specific_property_product_pricelist`) and unlinks all child pricing rules before safely removing the price list record.
+
+#### `GET /api/v1/pricelists/currencies/options`
+Retrieve active currencies in Odoo (e.g. AED, USD) for price list creation.
+
+#### `PUT /api/v1/pricelists/{pricelist_id}`
+Update a price list header (name, active flag, currency).
+
+#### `PUT /api/v1/pricelists/{pricelist_id}/partner`
+Update the customer's legal name, primary email, phone, mobile, and physical address directly in Odoo `res.partner`.
+
+#### `POST /api/v1/pricelists/{pricelist_id}/link-partner`
+Link an existing Odoo customer to this price list.
+
+#### `GET /api/v1/pricelists/customers/options`
+Searchable list of Odoo customers with name, email, phone, city, and street.
+
+#### `POST /api/v1/pricelists/items`
+Add a new pricing rule for a product template or product to a price list.
+```json
+{
+  "pricelist_id": 38,
+  "product_tmpl_id": 145,
+  "min_quantity": 1.0,
+  "fixed_price": 20.0
+}
+```
+
+#### `PUT /api/v1/pricelists/items/{item_id}`
+Instantly update price or minimum quantity on an existing pricing rule (supports inline quick editing).
+```json
+{
+  "fixed_price": 22.5,
+  "min_quantity": 1.0
+}
+```
+
+#### `DELETE /api/v1/pricelists/items/{item_id}`
+Remove a pricing rule from a price list.
+
+#### `GET /api/v1/pricelists/products/options`
+Searchable list of all 93 active sellable products with their standard list price to easily pick products when setting rates.
+
+---
+
+### 3.7 System Health & Odoo Connection
 
 #### `GET /api/v1/health`
 Checks whether the API server is up and XML-RPC connection to Odoo ERP is operational.
