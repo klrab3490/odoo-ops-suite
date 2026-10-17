@@ -21,6 +21,9 @@ import {
   UserPlus,
   Save,
   AlertTriangle,
+  ShieldCheck,
+  Users,
+  CheckCircle2,
 } from "lucide-react";
 import {
   PricelistSummary,
@@ -31,6 +34,7 @@ import {
   PricelistPartnerUpdatePayload,
   CustomerOption,
   CurrencyOption,
+  CompanyPricingItem,
 } from "@/types/pricelist";
 import { LocationMetadata } from "@/types/company";
 import {
@@ -48,9 +52,12 @@ import {
   linkCustomerToPricelist,
   fetchLocationsMetadata,
   fetchCurrencyOptions,
+  fetchCompaniesPricingOverview,
+  createPricelistForPartner,
 } from "@/lib/api";
 import { formatAmount } from "@/lib/format";
 import { Dialog, buttonStyles } from "./Dialog";
+import { PriceComparisonView } from "./PriceComparisonView";
 
 interface PriceListsViewProps {
   onToast: (msg: string, type: "success" | "error" | "info") => void;
@@ -64,6 +71,20 @@ export function PriceListsView({ onToast }: PriceListsViewProps) {
   const [productOptions, setProductOptions] = useState<ProductOption[]>([]);
   const [locations, setLocations] = useState<LocationMetadata | null>(null);
 
+  // Company & Multi-Company State
+  const [companies, setCompanies] = useState<CompanyPricingItem[]>([]);
+  const [selectedCompanyId, setSelectedCompanyId] = useState<number | null>(null);
+  const [companyFilter, setCompanyFilter] = useState<
+    "all" | "conflicts" | "deliveries" | "with_pricelist" | "no_pricelist"
+  >("all");
+
+  // Assign Existing Pricelist Modal State
+  const [isAssignPricelistOpen, setIsAssignPricelistOpen] = useState(false);
+  const [assignSearch, setAssignSearch] = useState("");
+  const [selectedPricelistToAssign, setSelectedPricelistToAssign] = useState<number | null>(null);
+  const [isAssigningPricelist, setIsAssigningPricelist] = useState(false);
+  const [isCreatingForCompany, setIsCreatingForCompany] = useState(false);
+
   // Loading States
   const [isLoadingLists, setIsLoadingLists] = useState(true);
   const [isLoadingDetail, setIsLoadingDetail] = useState(false);
@@ -76,8 +97,9 @@ export function PriceListsView({ onToast }: PriceListsViewProps) {
 
   // Filters & Search
   const [listSearch, setListSearch] = useState("");
-  const [activeOnly, setActiveOnly] = useState(false);
+  const [activeOnly] = useState(false);
   const [itemSearch, setItemSearch] = useState("");
+  const [detailTab, setDetailTab] = useState<"rules" | "audit">("rules");
 
   // Inline Price Editing State (itemId -> string value)
   const [editingItemId, setEditingItemId] = useState<number | null>(null);
@@ -133,8 +155,9 @@ export function PriceListsView({ onToast }: PriceListsViewProps) {
   });
 
   // New Rule Form State
+  const [selectedProduct, setSelectedProduct] = useState<ProductOption | null>(null);
   const [newRuleProductTmplId, setNewRuleProductTmplId] = useState<number | "">("");
-  const [newRuleMinQty, setNewRuleMinQty] = useState<string>("1.0");
+  const [newRuleMinQty, setNewRuleMinQty] = useState<string>("1");
   const [newRulePrice, setNewRulePrice] = useState<string>("");
   const [newRuleStartDate, setNewRuleStartDate] = useState<string>("");
   const [newRuleEndDate, setNewRuleEndDate] = useState<string>("");
@@ -146,13 +169,37 @@ export function PriceListsView({ onToast }: PriceListsViewProps) {
   const [newListPartnerId, setNewListPartnerId] = useState<number | "">("");
   const [newListCustomerSearch, setNewListCustomerSearch] = useState("");
 
-  // Sync All Pricelists & Metadata on mount or when activeOnly changes
+  // Load Companies Overview
+  const loadCompanies = useCallback(
+    async (refresh: boolean = true) => {
+      try {
+        const overview = await fetchCompaniesPricingOverview(refresh);
+        setCompanies(overview.companies);
+        return overview;
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        onToast(`Error updating companies: ${msg}`, "error");
+        return null;
+      }
+    },
+    [onToast]
+  );
+
+  // Sync All Pricelists, Companies & Metadata on mount or when activeOnly changes
   useEffect(() => {
     let ignore = false;
-    async function syncPricelists() {
+    async function syncData() {
       try {
-        const [lists, prods, locs, currs, custs] = await Promise.all([
+        const [lists, overview, prods, locs, currs, custs] = await Promise.all([
           fetchPricelists(undefined, activeOnly),
+          fetchCompaniesPricingOverview(false).catch(() => ({
+            total_companies: 0,
+            companies_with_pricelist: 0,
+            companies_without_pricelist: 0,
+            companies_with_deliveries_this_month: 0,
+            companies_with_conflicts_this_month: 0,
+            companies: [],
+          })),
           fetchProductOptions().catch(() => []),
           fetchLocationsMetadata().catch(() => ({ countries: [], states: [] })),
           fetchCurrencyOptions().catch(() => [
@@ -163,18 +210,25 @@ export function PriceListsView({ onToast }: PriceListsViewProps) {
         ]);
         if (ignore) return;
         setPricelists(lists);
+        setCompanies(overview.companies);
         setProductOptions(prods);
         setLocations(locs);
         setCurrencyOptions(currs);
         setCustomerOptions(custs);
 
-        if (lists.length > 0) {
+        if (overview.companies.length > 0) {
+          const first = overview.companies[0];
+          setSelectedCompanyId((prev) => prev ?? first.partner_id);
+          if (first.has_pricelist && first.pricelist_id) {
+            setSelectedPricelistId((prev) => prev ?? first.pricelist_id);
+          }
+        } else if (lists.length > 0) {
           setSelectedPricelistId((prev) => prev ?? lists[0].id);
         }
       } catch (err: unknown) {
         if (!ignore) {
           const msg = err instanceof Error ? err.message : String(err);
-          onToast(`Error loading pricelists: ${msg}`, "error");
+          onToast(`Error loading data: ${msg}`, "error");
         }
       } finally {
         if (!ignore) {
@@ -182,7 +236,7 @@ export function PriceListsView({ onToast }: PriceListsViewProps) {
         }
       }
     }
-    syncPricelists();
+    syncData();
     return () => {
       ignore = true;
     };
@@ -195,6 +249,7 @@ export function PriceListsView({ onToast }: PriceListsViewProps) {
       if (!selectedPricelistId) {
         return;
       }
+      setIsLoadingDetail(true);
       try {
         const detail = await fetchPricelist(selectedPricelistId);
         if (!ignore) {
@@ -222,11 +277,20 @@ export function PriceListsView({ onToast }: PriceListsViewProps) {
     async (preferId?: number) => {
       setIsLoadingLists(true);
       try {
-        const [lists, prods] = await Promise.all([
+        const [lists, overview, prods] = await Promise.all([
           fetchPricelists(undefined, activeOnly),
+          fetchCompaniesPricingOverview(true).catch(() => ({
+            total_companies: 0,
+            companies_with_pricelist: 0,
+            companies_without_pricelist: 0,
+            companies_with_deliveries_this_month: 0,
+            companies_with_conflicts_this_month: 0,
+            companies: [],
+          })),
           fetchProductOptions().catch(() => []),
         ]);
         setPricelists(lists);
+        setCompanies(overview.companies);
         setProductOptions(prods);
 
         const targetId = preferId || (lists.length > 0 ? lists[0].id : null);
@@ -260,20 +324,95 @@ export function PriceListsView({ onToast }: PriceListsViewProps) {
     [onToast]
   );
 
-  // Filter Pricelists List
-  const filteredPricelists = useMemo(() => {
-    return pricelists.filter((pl) => {
+  // Company Counts for filter pills
+  const companyCounts = useMemo(() => {
+    return {
+      all: companies.length,
+      conflicts: companies.filter((c) => c.has_price_conflict_this_month).length,
+      deliveries: companies.filter((c) => c.has_delivery_this_month).length,
+      withPricelist: companies.filter((c) => c.has_pricelist).length,
+      noPricelist: companies.filter((c) => !c.has_pricelist).length,
+    };
+  }, [companies]);
+
+  // Filtered Companies List
+  const filteredCompanies = useMemo(() => {
+    return companies.filter((c) => {
+      if (companyFilter === "conflicts" && !c.has_price_conflict_this_month) return false;
+      if (companyFilter === "deliveries" && !c.has_delivery_this_month) return false;
+      if (companyFilter === "with_pricelist" && !c.has_pricelist) return false;
+      if (companyFilter === "no_pricelist" && c.has_pricelist) return false;
+
       if (listSearch.trim()) {
-        const term = listSearch.toLowerCase();
-        const matchesName = pl.name.toLowerCase().includes(term);
-        const matchesPartner = pl.partner_name && pl.partner_name.toLowerCase().includes(term);
-        const matchesEmail = pl.partner_email && pl.partner_email.toLowerCase().includes(term);
-        const matchesCity = pl.partner_city && pl.partner_city.toLowerCase().includes(term);
-        return matchesName || matchesPartner || matchesEmail || matchesCity;
+        const term = listSearch.toLowerCase().trim();
+        const matchesName = c.partner_name.toLowerCase().includes(term);
+        const matchesEmail = c.email && c.email.toLowerCase().includes(term);
+        const matchesCity = c.city && c.city.toLowerCase().includes(term);
+        const matchesPl = c.pricelist_name && c.pricelist_name.toLowerCase().includes(term);
+        return matchesName || matchesEmail || matchesCity || matchesPl;
       }
       return true;
     });
-  }, [pricelists, listSearch]);
+  }, [companies, companyFilter, listSearch]);
+
+  // Currently Selected Company
+  const selectedCompany = useMemo(() => {
+    return companies.find((c) => c.partner_id === selectedCompanyId) || null;
+  }, [companies, selectedCompanyId]);
+
+  // Handle Selecting a Company
+  const handleSelectCompany = (c: CompanyPricingItem) => {
+    setSelectedCompanyId(c.partner_id);
+    if (c.has_pricelist && c.pricelist_id) {
+      setSelectedPricelistId(c.pricelist_id);
+    } else {
+      setSelectedPricelistId(null);
+      setPricelistDetail(null);
+    }
+  };
+
+  // 1-Click Create Pricelist for Company
+  const handleCreateForCompany = async (company: CompanyPricingItem) => {
+    setIsCreatingForCompany(true);
+    try {
+      const created = await createPricelistForPartner(company.partner_id);
+      onToast(`Created custom price list "${created.name}" for ${company.partner_name}!`, "success");
+      await loadCompanies(true);
+      await loadPricelists(created.id);
+      setSelectedCompanyId(company.partner_id);
+      setSelectedPricelistId(created.id);
+      setPricelistDetail(created);
+      setDetailTab("rules");
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      onToast(`Failed to create price list: ${msg}`, "error");
+    } finally {
+      setIsCreatingForCompany(false);
+    }
+  };
+
+  // Assign Existing Pricelist to Company
+  const handleAssignPricelist = async () => {
+    if (!selectedCompanyId || !selectedPricelistToAssign) return;
+    setIsAssigningPricelist(true);
+    try {
+      await linkCustomerToPricelist(selectedPricelistToAssign, selectedCompanyId);
+      const targetPl = pricelists.find((p) => p.id === selectedPricelistToAssign);
+      onToast(
+        `Assigned "${targetPl?.name || "price list"}" to ${selectedCompany?.partner_name}!`,
+        "success"
+      );
+      setIsAssignPricelistOpen(false);
+      await loadCompanies(true);
+      setSelectedPricelistId(selectedPricelistToAssign);
+      loadDetail(selectedPricelistToAssign);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      onToast(`Failed to assign price list: ${msg}`, "error");
+    } finally {
+      setIsAssigningPricelist(false);
+    }
+  };
 
   // Filter Items in Selected Pricelist
   const filteredItems = useMemo(() => {
@@ -328,7 +467,7 @@ export function PriceListsView({ onToast }: PriceListsViewProps) {
   const startInlineEdit = (item: PricelistItem) => {
     setEditingItemId(item.id);
     setEditingPriceVal(item.fixed_price.toString());
-    setEditingMinQtyVal(item.min_quantity.toString());
+    setEditingMinQtyVal(Math.round(item.min_quantity || 1).toString());
   };
 
   const cancelInlineEdit = () => {
@@ -339,7 +478,7 @@ export function PriceListsView({ onToast }: PriceListsViewProps) {
 
   const saveInlineEdit = async (itemId: number) => {
     const priceNum = parseFloat(editingPriceVal);
-    const minQtyNum = parseFloat(editingMinQtyVal);
+    const minQtyNum = Math.max(1, parseInt(editingMinQtyVal, 10) || 1);
 
     if (isNaN(priceNum) || priceNum < 0) {
       onToast("Please enter a valid positive price.", "error");
@@ -350,7 +489,7 @@ export function PriceListsView({ onToast }: PriceListsViewProps) {
     try {
       const updatedItem = await updatePricelistItem(itemId, {
         fixed_price: priceNum,
-        min_quantity: isNaN(minQtyNum) ? 1.0 : minQtyNum,
+        min_quantity: minQtyNum,
       });
 
       if (pricelistDetail) {
@@ -408,9 +547,22 @@ export function PriceListsView({ onToast }: PriceListsViewProps) {
     e.preventDefault();
     if (!selectedPricelistId) return;
 
-    if (!newRuleProductTmplId) {
-      onToast("Please select a product.", "error");
-      return;
+    let targetProduct = selectedProduct;
+    let targetTmplId = newRuleProductTmplId;
+
+    if (!targetTmplId) {
+      if (filteredProductOptions.length === 1) {
+        targetProduct = filteredProductOptions[0];
+        targetTmplId = targetProduct.product_tmpl_id || targetProduct.id;
+        setSelectedProduct(targetProduct);
+        setNewRuleProductTmplId(targetTmplId);
+        if (!newRulePrice) {
+          setNewRulePrice(targetProduct.list_price.toString());
+        }
+      } else {
+        onToast("Please select a product.", "error");
+        return;
+      }
     }
 
     const priceNum = parseFloat(newRulePrice);
@@ -419,13 +571,14 @@ export function PriceListsView({ onToast }: PriceListsViewProps) {
       return;
     }
 
-    const minQtyNum = parseFloat(newRuleMinQty) || 1.0;
+    const minQtyNum = Math.max(1, parseInt(newRuleMinQty, 10) || 1);
 
     setIsSubmittingRule(true);
     try {
       const newItem = await createPricelistItem({
         pricelist_id: selectedPricelistId,
-        product_tmpl_id: Number(newRuleProductTmplId),
+        product_tmpl_id: targetProduct?.product_tmpl_id || Number(targetTmplId),
+        product_id: targetProduct?.id,
         min_quantity: minQtyNum,
         fixed_price: priceNum,
         date_start: newRuleStartDate || null,
@@ -449,8 +602,9 @@ export function PriceListsView({ onToast }: PriceListsViewProps) {
 
       setIsAddRuleOpen(false);
       setNewRuleProductTmplId("");
+      setSelectedProduct(null);
       setNewRulePrice("");
-      setNewRuleMinQty("1.0");
+      setNewRuleMinQty("1");
       setNewRuleStartDate("");
       setNewRuleEndDate("");
       setProductSearchTerm("");
@@ -548,17 +702,11 @@ export function PriceListsView({ onToast }: PriceListsViewProps) {
   };
 
   // Product Selection for Add Rule Modal
-  const handleProductSelectChange = (tmplIdStr: string) => {
-    if (!tmplIdStr) {
-      setNewRuleProductTmplId("");
-      return;
-    }
-    const tmplId = Number(tmplIdStr);
+  const handleSelectProduct = (prod: ProductOption) => {
+    setSelectedProduct(prod);
+    const tmplId = prod.product_tmpl_id || prod.id;
     setNewRuleProductTmplId(tmplId);
-    const prod = productOptions.find((p) => p.product_tmpl_id === tmplId);
-    if (prod && !newRulePrice) {
-      setNewRulePrice(prod.list_price.toString());
-    }
+    setNewRulePrice(prod.list_price.toString());
   };
 
   // Open Edit Partner Address & Email Modal
@@ -712,15 +860,20 @@ export function PriceListsView({ onToast }: PriceListsViewProps) {
       {/* Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-[13px] text-slate-500">
-          <span className="font-medium text-slate-800 tabular">{pricelists.length}</span> price lists in Odoo
-          {activeOnly && " (active only)"}
+          <span className="font-semibold text-slate-800 tabular">{companies.length}</span> customer companies in Odoo ·{" "}
+          <span className="font-semibold text-amber-700 tabular">{companyCounts.conflicts} with price conflicts</span>
+          {companyCounts.deliveries > 0 && (
+            <>
+              {" "}· <span className="font-medium text-emerald-700 tabular">{companyCounts.deliveries} delivered this month</span>
+            </>
+          )}
         </p>
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => {
+            onClick={async () => {
               if (selectedPricelistId) loadDetail(selectedPricelistId);
-              loadPricelists(selectedPricelistId || undefined);
+              await Promise.all([loadCompanies(true), loadPricelists(selectedPricelistId || undefined)]);
             }}
             disabled={isLoadingLists || isLoadingDetail}
             className={buttonStyles.secondary}
@@ -744,90 +897,174 @@ export function PriceListsView({ onToast }: PriceListsViewProps) {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-[340px_minmax(0,1fr)] gap-4 items-start">
-        {/* ─── Price list picker ─── */}
+      <div className="grid grid-cols-1 lg:grid-cols-[360px_minmax(0,1fr)] gap-4 items-start">
+        {/* ─── Company & Price list picker ─── */}
         <aside className={panelCls}>
-          <div className="p-3 space-y-2 border-b border-slate-100">
-            <SearchInput value={listSearch} onChange={setListSearch} placeholder="Search list, customer, email or city" />
-            <div className="flex items-center justify-between px-0.5">
-              <span className="text-[12px] text-slate-500 tabular">
-                {filteredPricelists.length === pricelists.length
-                  ? `${pricelists.length} lists`
-                  : `${filteredPricelists.length} of ${pricelists.length}`}
-              </span>
-              <label className="flex items-center gap-1.5 text-[12.5px] text-slate-600 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={activeOnly}
-                  onChange={(e) => setActiveOnly(e.target.checked)}
-                  className="h-3.5 w-3.5 rounded border-slate-300 accent-teal-700"
-                />
-                Active only
-              </label>
+          <div className="p-3 space-y-2.5 border-b border-slate-100">
+            <SearchInput
+              value={listSearch}
+              onChange={setListSearch}
+              placeholder="Search company, city, email or list..."
+            />
+            {/* Filter Pills */}
+            <div className="flex flex-wrap items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setCompanyFilter("all")}
+                className={`px-2 py-0.5 rounded text-[11px] font-medium transition ${
+                  companyFilter === "all"
+                    ? "bg-slate-900 text-white"
+                    : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                }`}
+              >
+                All ({companyCounts.all})
+              </button>
+              <button
+                type="button"
+                onClick={() => setCompanyFilter("conflicts")}
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold transition ${
+                  companyFilter === "conflicts"
+                    ? "bg-amber-700 text-white"
+                    : "bg-amber-100/90 text-amber-900 hover:bg-amber-200 border border-amber-300/80"
+                }`}
+                title="Companies with deliveries this month that have invoice price conflicts"
+              >
+                <AlertTriangle className="w-3 h-3" />
+                Conflicts ({companyCounts.conflicts})
+              </button>
+              <button
+                type="button"
+                onClick={() => setCompanyFilter("deliveries")}
+                className={`px-2 py-0.5 rounded text-[11px] font-medium transition ${
+                  companyFilter === "deliveries"
+                    ? "bg-emerald-700 text-white"
+                    : "bg-emerald-50 text-emerald-800 hover:bg-emerald-100 border border-emerald-200"
+                }`}
+              >
+                Delivered ({companyCounts.deliveries})
+              </button>
+              <button
+                type="button"
+                onClick={() => setCompanyFilter("with_pricelist")}
+                className={`px-2 py-0.5 rounded text-[11px] font-medium transition ${
+                  companyFilter === "with_pricelist"
+                    ? "bg-teal-700 text-white"
+                    : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                }`}
+              >
+                With list ({companyCounts.withPricelist})
+              </button>
+              <button
+                type="button"
+                onClick={() => setCompanyFilter("no_pricelist")}
+                className={`px-2 py-0.5 rounded text-[11px] font-medium transition ${
+                  companyFilter === "no_pricelist"
+                    ? "bg-slate-700 text-white"
+                    : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                }`}
+              >
+                No list ({companyCounts.noPricelist})
+              </button>
             </div>
           </div>
 
-          <ul className="flex-1 overflow-y-auto scroll-quiet p-1.5 space-y-0.5">
+          <ul className="flex-1 overflow-y-auto scroll-quiet p-1.5 space-y-1">
             {isLoadingLists ? (
-              Array.from({ length: 7 }).map((_, i) => (
-                <li key={i} className="px-3 py-2.5 space-y-1.5">
-                  <span className="block h-3.5 w-2/3 rounded bg-slate-200/70 animate-pulse" />
+              Array.from({ length: 8 }).map((_, i) => (
+                <li key={i} className="p-3 space-y-2 rounded-lg border border-slate-100">
+                  <span className="block h-3.5 w-3/4 rounded bg-slate-200/70 animate-pulse" />
                   <span className="block h-3 w-1/2 rounded bg-slate-100 animate-pulse" />
                 </li>
               ))
-            ) : filteredPricelists.length === 0 ? (
+            ) : filteredCompanies.length === 0 ? (
               <li className="py-12 text-center">
-                <Tag className="w-6 h-6 mx-auto text-slate-300" />
-                <p className="mt-2 text-[13px] text-slate-500">No price lists match.</p>
+                <Building2 className="w-6 h-6 mx-auto text-slate-300" />
+                <p className="mt-2 text-[13px] text-slate-500">No companies match filter.</p>
               </li>
             ) : (
-              filteredPricelists.map((pl) => {
-                const isSelected = pl.id === selectedPricelistId;
-                const meta = pl.partner_email || pl.partner_city;
+              filteredCompanies.map((c) => {
+                const isSelected = c.partner_id === selectedCompanyId;
+                const hasConflict = c.has_price_conflict_this_month;
+                const hasDelivery = c.has_delivery_this_month;
+
                 return (
-                  <li key={pl.id} className="group relative">
+                  <li key={c.partner_id} className="group relative">
                     <button
                       type="button"
-                      onClick={() => setSelectedPricelistId(pl.id)}
+                      onClick={() => handleSelectCompany(c)}
                       aria-current={isSelected ? "true" : undefined}
-                      className={`w-full text-left pl-3 pr-10 py-2.5 rounded-lg transition ${
-                        isSelected ? "bg-teal-50 ring-1 ring-inset ring-teal-600/25" : "hover:bg-slate-50"
+                      className={`w-full text-left p-2.5 rounded-lg transition border ${
+                        isSelected
+                          ? "bg-teal-50/80 border-teal-500/40 ring-1 ring-teal-600/30 shadow-xs"
+                          : hasConflict
+                          ? "bg-amber-50/40 border-amber-300 hover:bg-amber-50 hover:border-amber-400"
+                          : "border-slate-100 hover:bg-slate-50 hover:border-slate-200"
                       }`}
                     >
-                      <span className="flex items-center gap-1.5">
+                      {/* Company Name & Conflict/Delivery Badge */}
+                      <div className="flex items-start justify-between gap-1.5">
                         <span
-                          className={`truncate text-[13px] ${
-                            isSelected ? "font-semibold text-teal-900" : "font-medium text-slate-800"
+                          className={`text-[13px] leading-tight line-clamp-1 ${
+                            isSelected ? "font-bold text-teal-950" : "font-semibold text-slate-900"
                           }`}
                         >
-                          {pl.name}
+                          {c.partner_name}
                         </span>
-                        {!pl.active && (
-                          <span className="text-[10.5px] px-1.5 rounded bg-slate-100 text-slate-500">Archived</span>
+                        {hasConflict && (
+                          <span
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10.5px] font-bold bg-amber-100 text-amber-900 border border-amber-300 shrink-0"
+                            title={c.conflict_summary || "Invoice prices differ from template"}
+                          >
+                            <AlertTriangle className="w-3 h-3 text-amber-700" />
+                            Conflict ({c.conflict_count})
+                          </span>
                         )}
-                      </span>
-                      {pl.partner_name && pl.partner_name !== pl.name && (
-                        <span className="mt-0.5 flex items-center gap-1.5 text-[12px] text-slate-600 truncate">
-                          <Building2 className="w-3 h-3 text-slate-400 shrink-0" />
-                          <span className="truncate">{pl.partner_name}</span>
-                        </span>
-                      )}
-                      <span className="mt-0.5 flex items-center gap-1.5 text-[11.5px] text-slate-400">
-                        {meta ? <span className="truncate">{meta}</span> : <span>No customer linked</span>}
-                        <span>·</span>
-                        <span className="tabular whitespace-nowrap">
-                          {pl.items_count} {pl.items_count === 1 ? "rule" : "rules"}
-                        </span>
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setDeleteListTarget({ id: pl.id, name: pl.name })}
-                      aria-label={`Delete price list ${pl.name}`}
-                      title="Delete price list"
-                      className="absolute right-1.5 top-2 p-1.5 rounded-md text-slate-400 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-rose-600 hover:bg-rose-50 transition"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
+                        {!hasConflict && hasDelivery && (
+                          <span
+                            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10.5px] font-medium bg-emerald-50 text-emerald-800 border border-emerald-200 shrink-0"
+                            title="Delivered this month - all prices match template"
+                          >
+                            <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                            Match
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Pricelist tag & Shared pricelist indicator */}
+                      <div className="mt-1 flex flex-wrap items-center gap-1">
+                        {c.has_pricelist ? (
+                          <>
+                            <span className="inline-flex items-center gap-1 text-[11px] text-teal-800 font-medium bg-teal-50/90 px-1.5 py-0.5 rounded border border-teal-200/50">
+                              <Tag className="w-2.5 h-2.5 text-teal-600" />
+                              <span className="truncate max-w-[150px]">{c.pricelist_name}</span>
+                              <span className="text-[10px] text-teal-600">({c.items_count} rules)</span>
+                            </span>
+                            {c.shared_companies_count > 1 && (
+                              <span
+                                className="inline-flex items-center gap-0.5 text-[10px] text-indigo-700 font-medium bg-indigo-50 px-1 py-0.5 rounded border border-indigo-200/80"
+                                title={`Shared with ${c.shared_companies_count - 1} other companies: ${c.shared_with_company_names.join(', ')}`}
+                              >
+                                <Users className="w-2.5 h-2.5" />
+                                Shared ({c.shared_companies_count})
+                              </span>
+                            )}
+                          </>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-[11px] text-slate-500 font-normal bg-slate-100 px-1.5 py-0.5 rounded">
+                            No custom pricelist
+                          </span>
+                        )}
+                      </div>
+
+                      {/* City/Email & Monthly invoiced */}
+                      <div className="mt-1 flex items-center justify-between text-[11px] text-slate-500">
+                        <span className="truncate">{c.city || c.email || "No city"}</span>
+                        {c.total_invoiced_this_month > 0 && (
+                          <span className="tabular font-medium text-slate-700 shrink-0 ml-1">
+                            AED {formatAmount(c.total_invoiced_this_month)}
+                          </span>
+                        )}
+                      </div>
                     </button>
                   </li>
                 );
@@ -870,30 +1107,61 @@ export function PriceListsView({ onToast }: PriceListsViewProps) {
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
+                      onClick={() => setDetailTab((prev) => (prev === "audit" ? "rules" : "audit"))}
+                      className={buttonStyles.secondary}
+                      title={detailTab === "audit" ? "View pricing rules" : "Audit prices on customer invoices"}
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5 text-teal-600" />
+                      {detailTab === "audit" ? "Pricing rules" : "Audit invoice prices"}
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => setDeleteListTarget({ id: pricelistDetail.id, name: pricelistDetail.name })}
                       className={buttonStyles.ghost + " hover:!text-rose-700 hover:!bg-rose-50"}
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                       Delete
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setNewRuleProductTmplId("");
-                        setNewRulePrice("");
-                        setNewRuleMinQty("1.0");
-                        setNewRuleStartDate("");
-                        setNewRuleEndDate("");
-                        setProductSearchTerm("");
-                        setIsAddRuleOpen(true);
-                      }}
-                      className={buttonStyles.primary}
-                    >
-                      <Plus className="w-4 h-4" />
-                      Add price rule
-                    </button>
+                    {detailTab === "rules" && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNewRuleProductTmplId("");
+                          setSelectedProduct(null);
+                          setNewRulePrice("");
+                          setNewRuleMinQty("1.0");
+                          setNewRuleStartDate("");
+                          setNewRuleEndDate("");
+                          setProductSearchTerm("");
+                          setIsAddRuleOpen(true);
+                        }}
+                        className={buttonStyles.primary}
+                      >
+                        <Plus className="w-4 h-4" />
+                        Add price rule
+                      </button>
+                    )}
                   </div>
                 </div>
+
+                {/* Shared Price List Notice */}
+                {selectedCompany && selectedCompany.shared_companies_count > 1 && (
+                  <div className="flex items-start gap-2.5 p-3 rounded-lg bg-indigo-50/80 border border-indigo-200/80 text-[12.5px] text-indigo-950">
+                    <Users className="w-4 h-4 text-indigo-600 mt-0.5 shrink-0" />
+                    <div>
+                      <p className="font-semibold text-indigo-950">
+                        Shared Price List Template ({selectedCompany.shared_companies_count} companies)
+                      </p>
+                      <p className="text-[12px] text-indigo-700 mt-0.5">
+                        This price list is shared with:{" "}
+                        <span className="font-semibold text-indigo-900">
+                          {selectedCompany.shared_with_company_names.join(", ")}
+                        </span>
+                        . Rule updates made here apply to all linked customer companies.
+                      </p>
+                    </div>
+                  </div>
+                )}
 
                 {/* Customer */}
                 <div className="rounded-lg bg-slate-50/80 ring-1 ring-inset ring-slate-200/70">
@@ -990,31 +1258,91 @@ export function PriceListsView({ onToast }: PriceListsViewProps) {
                   )}
                 </div>
 
-                {/* Stats */}
-                <dl className="grid grid-cols-3 divide-x divide-slate-100 rounded-lg ring-1 ring-inset ring-slate-200/70">
-                  <div className="px-3.5 py-2.5">
-                    <dt className="text-[12px] text-slate-500">Rules</dt>
-                    <dd className="mt-0.5 text-[17px] font-semibold tracking-tight text-slate-900 tabular">{stats.total}</dd>
-                  </div>
-                  <div className="px-3.5 py-2.5">
-                    <dt className="text-[12px] text-slate-500">Average price</dt>
-                    <dd className="mt-0.5 text-[17px] font-semibold tracking-tight text-slate-900 tabular">
-                      <span className="text-[11px] font-medium text-slate-400 mr-1">{currencyLabel}</span>
-                      {formatAmount(stats.avg)}
-                    </dd>
-                  </div>
-                  <div className="px-3.5 py-2.5">
-                    <dt className="text-[12px] text-slate-500">Range</dt>
-                    <dd className="mt-0.5 text-[17px] font-semibold tracking-tight text-slate-900 tabular truncate">
-                      {stats.total > 0 ? `${formatAmount(stats.min)} – ${formatAmount(stats.max)}` : "—"}
-                    </dd>
-                  </div>
-                </dl>
-
-                {pricelistDetail.items.length > 0 && (
-                  <SearchInput value={itemSearch} onChange={setItemSearch} placeholder="Filter rules by product name or code" />
-                )}
+                {/* Subtabs: Pricing rules vs Invoice price audit */}
+                <div className="flex items-center gap-1 border-b border-slate-200 -mb-4 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setDetailTab("rules")}
+                    className={`flex items-center gap-2 px-3.5 py-2 text-[13px] font-medium border-b-2 transition -mb-px ${
+                      detailTab === "rules"
+                        ? "border-teal-600 text-teal-700 bg-teal-50/40"
+                        : "border-transparent text-slate-500 hover:text-slate-800"
+                    }`}
+                  >
+                    <Tag className="w-3.5 h-3.5" />
+                    Pricing rules
+                    <span className="px-1.5 py-0.5 rounded-full text-[11px] bg-slate-100 text-slate-600 font-mono">
+                      {pricelistDetail.items.length}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDetailTab("audit")}
+                    className={`flex items-center gap-2 px-3.5 py-2 text-[13px] font-medium border-b-2 transition -mb-px ${
+                      detailTab === "audit"
+                        ? "border-teal-600 text-teal-700 bg-teal-50/40"
+                        : "border-transparent text-slate-500 hover:text-slate-800"
+                    }`}
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    Invoice price audit
+                    {selectedCompany?.has_price_conflict_this_month ? (
+                      <span className="px-1.5 py-0.5 rounded-full text-[10.5px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
+                        ⚠️ {selectedCompany.conflict_count}
+                      </span>
+                    ) : selectedCompany?.has_delivery_this_month ? (
+                      <span className="px-1.5 py-0.5 rounded-full text-[10.5px] font-medium bg-emerald-100 text-emerald-800">
+                        ✓ {selectedCompany.invoices_this_month_count}
+                      </span>
+                    ) : (
+                      <span className="px-1.5 py-0.5 rounded-full text-[10.5px] font-medium bg-teal-100 text-teal-800">
+                        Audit
+                      </span>
+                    )}
+                  </button>
+                </div>
               </div>
+
+              {detailTab === "audit" ? (
+                <div className="flex-1 overflow-y-auto scroll-quiet">
+                  <PriceComparisonView
+                    pricelistId={pricelistDetail.id}
+                    partnerId={selectedCompany?.partner_id || pricelistDetail.partner?.id}
+                    onRuleUpdated={async () => {
+                      loadDetail(pricelistDetail.id);
+                      await loadCompanies(true);
+                    }}
+                    onToast={onToast}
+                  />
+                </div>
+              ) : (
+                <>
+                  <div className="p-5 border-b border-slate-100 space-y-4">
+                    {/* Stats */}
+                    <dl className="grid grid-cols-3 divide-x divide-slate-100 rounded-lg ring-1 ring-inset ring-slate-200/70">
+                      <div className="px-3.5 py-2.5">
+                        <dt className="text-[12px] text-slate-500">Rules</dt>
+                        <dd className="mt-0.5 text-[17px] font-semibold tracking-tight text-slate-900 tabular">{stats.total}</dd>
+                      </div>
+                      <div className="px-3.5 py-2.5">
+                        <dt className="text-[12px] text-slate-500">Average price</dt>
+                        <dd className="mt-0.5 text-[17px] font-semibold tracking-tight text-slate-900 tabular">
+                          <span className="text-[11px] font-medium text-slate-400 mr-1">{currencyLabel}</span>
+                          {formatAmount(stats.avg)}
+                        </dd>
+                      </div>
+                      <div className="px-3.5 py-2.5">
+                        <dt className="text-[12px] text-slate-500">Range</dt>
+                        <dd className="mt-0.5 text-[17px] font-semibold tracking-tight text-slate-900 tabular truncate">
+                          {stats.total > 0 ? `${formatAmount(stats.min)} – ${formatAmount(stats.max)}` : "—"}
+                        </dd>
+                      </div>
+                    </dl>
+
+                    {pricelistDetail.items.length > 0 && (
+                      <SearchInput value={itemSearch} onChange={setItemSearch} placeholder="Filter rules by product name or code" />
+                    )}
+                  </div>
 
               {/* Rules table */}
               <div className="flex-1 overflow-y-auto scroll-quiet">
@@ -1074,15 +1402,18 @@ export function PriceListsView({ onToast }: PriceListsViewProps) {
                               {isEditingThis ? (
                                 <input
                                   type="number"
-                                  step="0.1"
-                                  min="0"
+                                  step="1"
+                                  min="1"
                                   value={editingMinQtyVal}
-                                  onChange={(e) => setEditingMinQtyVal(e.target.value)}
+                                  onChange={(e) => {
+                                    const v = e.target.value.replace(/[^0-9]/g, "");
+                                    setEditingMinQtyVal(v);
+                                  }}
                                   aria-label="Minimum quantity"
                                   className="w-20 px-2 py-1 text-right text-[13px] rounded-md bg-white ring-1 ring-inset ring-slate-300 focus:outline-none focus:ring-2 focus:ring-teal-600/40 tabular"
                                 />
                               ) : (
-                                item.min_quantity
+                                Math.round(item.min_quantity || 1)
                               )}
                             </td>
 
@@ -1186,7 +1517,155 @@ export function PriceListsView({ onToast }: PriceListsViewProps) {
                 )}
               </div>
             </>
-          ) : isLoadingLists || isLoadingDetail || selectedPricelistId ? (
+          )}
+        </>
+      ) : selectedCompany && !selectedCompany.has_pricelist ? (
+        <div className="flex-1 flex flex-col h-full overflow-hidden">
+          {/* Company Header */}
+          <div className="p-5 border-b border-slate-100 space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <div className="w-8 h-8 rounded-lg bg-slate-100 text-slate-700 flex items-center justify-center shrink-0">
+                    <Building2 className="w-4 h-4" />
+                  </div>
+                  <h2 className="text-[17px] font-semibold tracking-tight text-slate-900 truncate">
+                    {selectedCompany.partner_name}
+                  </h2>
+                </div>
+                <div className="mt-1 flex flex-wrap items-center gap-2 text-[12.5px] text-slate-500">
+                  <span className="font-mono text-slate-400">ID #{selectedCompany.partner_id}</span>
+                  <span>·</span>
+                  <span className="inline-flex items-center gap-1 text-[11.5px] text-slate-600 font-medium bg-slate-100 px-2 py-0.5 rounded">
+                    Standard catalog pricing (no custom pricelist)
+                  </span>
+                </div>
+              </div>
+
+              {/* Action Buttons */}
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isCreatingForCompany}
+                  onClick={() => handleCreateForCompany(selectedCompany)}
+                  className={buttonStyles.primary}
+                  title="Generate a custom AED pricelist for this company"
+                >
+                  {isCreatingForCompany ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Plus className="w-3.5 h-3.5" />
+                  )}
+                  Create custom price list
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedPricelistToAssign(null);
+                    setAssignSearch("");
+                    setIsAssignPricelistOpen(true);
+                  }}
+                  className={buttonStyles.secondary}
+                  title="Assign an existing or shared price list"
+                >
+                  <Users className="w-3.5 h-3.5 text-teal-600" />
+                  Assign existing list
+                </button>
+              </div>
+            </div>
+
+            {/* Monthly Invoicing & Delivery Stats */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="p-3 rounded-lg border border-slate-200/80 bg-slate-50/50">
+                <div className="text-[11.5px] text-slate-500">Deliveries this month</div>
+                <div className="mt-0.5 text-[16px] font-semibold text-slate-900 tabular">
+                  {selectedCompany.invoices_this_month_count} invoices
+                </div>
+              </div>
+              <div className="p-3 rounded-lg border border-slate-200/80 bg-slate-50/50">
+                <div className="text-[11.5px] text-slate-500">Total invoiced this month</div>
+                <div className="mt-0.5 text-[16px] font-semibold text-slate-900 tabular">
+                  AED {formatAmount(selectedCompany.total_invoiced_this_month)}
+                </div>
+              </div>
+              <div
+                className={`p-3 rounded-lg border ${
+                  selectedCompany.has_price_conflict_this_month
+                    ? "border-amber-300 bg-amber-50/50"
+                    : "border-slate-200/80 bg-slate-50/50"
+                }`}
+              >
+                <div className="text-[11.5px] text-slate-500">Price conflicts</div>
+                <div className="mt-0.5 text-[16px] font-semibold tabular flex items-center gap-1.5">
+                  {selectedCompany.has_price_conflict_this_month ? (
+                    <span className="text-amber-800 flex items-center gap-1 font-bold">
+                      <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                      {selectedCompany.conflict_count} flagged lines
+                    </span>
+                  ) : (
+                    <span className="text-emerald-700 flex items-center gap-1 font-medium">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                      None
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Contact details */}
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-1 text-[12px] text-slate-600">
+              {selectedCompany.city && (
+                <div className="flex items-center gap-1.5">
+                  <MapPin className="w-3.5 h-3.5 text-slate-400" />
+                  <span>{selectedCompany.city}</span>
+                </div>
+              )}
+              {selectedCompany.email && (
+                <div className="flex items-center gap-1.5">
+                  <Mail className="w-3.5 h-3.5 text-slate-400" />
+                  <a href={`mailto:${selectedCompany.email}`} className="text-teal-700 hover:underline">
+                    {selectedCompany.email}
+                  </a>
+                </div>
+              )}
+              {selectedCompany.phone && (
+                <div className="flex items-center gap-1.5">
+                  <Phone className="w-3.5 h-3.5 text-slate-400" />
+                  <span>{selectedCompany.phone}</span>
+                </div>
+              )}
+            </div>
+
+            {/* Sub-tabs header for company */}
+            <div className="flex items-center gap-2 border-b border-slate-200 pt-2">
+              <div className="flex items-center gap-2 px-3.5 py-2 text-[13px] font-medium border-b-2 border-teal-600 text-teal-700 bg-teal-50/40 -mb-px">
+                <ShieldCheck className="w-3.5 h-3.5" />
+                Invoice price audit
+                {selectedCompany.has_price_conflict_this_month ? (
+                  <span className="px-1.5 py-0.5 rounded-full text-[10.5px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
+                    ⚠️ {selectedCompany.conflict_count}
+                  </span>
+                ) : selectedCompany.has_delivery_this_month ? (
+                  <span className="px-1.5 py-0.5 rounded-full text-[10.5px] font-medium bg-emerald-100 text-emerald-800">
+                    ✓ {selectedCompany.invoices_this_month_count}
+                  </span>
+                ) : null}
+              </div>
+            </div>
+          </div>
+
+          {/* Audit comparison view directly for this partner */}
+          <div className="flex-1 overflow-y-auto scroll-quiet">
+            <PriceComparisonView
+              partnerId={selectedCompany.partner_id}
+              onRuleUpdated={async () => {
+                await loadCompanies(true);
+              }}
+              onToast={onToast}
+            />
+          </div>
+        </div>
+      ) : isLoadingLists || isLoadingDetail || selectedPricelistId ? (
             <div className="p-5 space-y-4" aria-busy="true">
               <span className="block h-6 w-1/3 rounded bg-slate-200/70 animate-pulse" />
               <span className="block h-24 rounded-lg bg-slate-100 animate-pulse" />
@@ -1196,10 +1675,12 @@ export function PriceListsView({ onToast }: PriceListsViewProps) {
           ) : (
             <div className="flex-1 flex flex-col items-center justify-center text-center p-8">
               <div className="w-10 h-10 rounded-xl bg-slate-100 text-slate-400 flex items-center justify-center">
-                <Tag className="w-5 h-5" />
+                <Building2 className="w-5 h-5" />
               </div>
-              <p className="mt-3 text-[14px] font-medium text-slate-800">Pick a price list</p>
-              <p className="mt-1 text-[13px] text-slate-500">Its customer and custom rates show up here.</p>
+              <p className="mt-3 text-[14px] font-medium text-slate-800">Select a company</p>
+              <p className="mt-1 text-[13px] text-slate-500">
+                Choose any customer company on the left to inspect its custom pricelist and invoice audit.
+              </p>
             </div>
           )}
         </section>
@@ -1425,25 +1906,91 @@ export function PriceListsView({ onToast }: PriceListsViewProps) {
         <form id="add-rule-form" onSubmit={handleAddRule} className="px-6 py-5 space-y-4 min-h-0 overflow-y-auto scroll-quiet">
           <Field label="Product" required hint="Picking a product fills in its standard price.">
             <div className="space-y-2">
+              {selectedProduct && (
+                <div className="flex items-center justify-between gap-3 p-2.5 rounded-lg bg-teal-50 border border-teal-200 text-teal-900">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Check className="w-4 h-4 text-teal-600 shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-[13px] font-semibold truncate">
+                        {selectedProduct.default_code ? `[${selectedProduct.default_code}] ` : ""}
+                        {selectedProduct.name}
+                      </div>
+                      <div className="text-[11.5px] text-teal-700">
+                        Standard price: {formatAmount(selectedProduct.list_price)} AED
+                        {selectedProduct.uom_name ? ` / ${selectedProduct.uom_name}` : ""}
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedProduct(null);
+                      setNewRuleProductTmplId("");
+                    }}
+                    className="text-[12px] font-medium text-teal-700 hover:text-teal-900 underline shrink-0 px-1 py-0.5"
+                  >
+                    Change
+                  </button>
+                </div>
+              )}
+
               <SearchInput
                 value={productSearchTerm}
                 onChange={setProductSearchTerm}
                 placeholder={`Search ${productOptions.length} products by name or code`}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    if (filteredProductOptions.length > 0) {
+                      handleSelectProduct(filteredProductOptions[0]);
+                    }
+                  }
+                }}
               />
-              <select
-                value={newRuleProductTmplId}
-                onChange={(e) => handleProductSelectChange(e.target.value)}
-                required
-                size={6}
-                className={fieldCls + " !py-1 scroll-quiet"}
+
+              <div
+                className="max-h-48 overflow-y-auto rounded-lg border border-slate-200 divide-y divide-slate-100 bg-white scroll-quiet"
+                role="listbox"
+                aria-label="Products"
               >
-                {filteredProductOptions.map((p) => (
-                  <option key={p.id} value={p.product_tmpl_id || p.id} className="py-1 px-1 rounded">
-                    {p.default_code ? `[${p.default_code}] ` : ""}
-                    {p.name} · {formatAmount(p.list_price)} AED
-                  </option>
-                ))}
-              </select>
+                {filteredProductOptions.length === 0 ? (
+                  <div className="py-6 text-center text-[12.5px] text-slate-400">
+                    No products match &ldquo;{productSearchTerm}&rdquo;
+                  </div>
+                ) : (
+                  filteredProductOptions.map((p) => {
+                    const isSelected =
+                      selectedProduct?.id === p.id ||
+                      (Boolean(newRuleProductTmplId) &&
+                        (p.product_tmpl_id === newRuleProductTmplId || p.id === newRuleProductTmplId));
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => handleSelectProduct(p)}
+                        className={`w-full text-left px-3 py-2 flex items-center justify-between gap-3 text-[13px] transition ${
+                          isSelected
+                            ? "bg-teal-50 text-teal-900 font-medium"
+                            : "hover:bg-slate-50 text-slate-800"
+                        }`}
+                      >
+                        <div className="min-w-0 flex items-center gap-2">
+                          {isSelected && <Check className="w-3.5 h-3.5 text-teal-600 shrink-0" />}
+                          <span className="truncate">
+                            {p.default_code && (
+                              <span className="font-mono text-xs text-slate-500 mr-1.5">[{p.default_code}]</span>
+                            )}
+                            {p.name}
+                          </span>
+                        </div>
+                        <span className="text-xs text-slate-500 shrink-0 tabular">
+                          {formatAmount(p.list_price)} AED
+                        </span>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
             </div>
           </Field>
 
@@ -1463,10 +2010,13 @@ export function PriceListsView({ onToast }: PriceListsViewProps) {
             <Field label="Minimum quantity">
               <input
                 type="number"
-                step="0.1"
-                min="0"
+                step="1"
+                min="1"
                 value={newRuleMinQty}
-                onChange={(e) => setNewRuleMinQty(e.target.value)}
+                onChange={(e) => {
+                  const v = e.target.value.replace(/[^0-9]/g, "");
+                  setNewRuleMinQty(v);
+                }}
                 className={fieldCls + " tabular"}
               />
             </Field>
@@ -1547,20 +2097,54 @@ export function PriceListsView({ onToast }: PriceListsViewProps) {
                 value={newListCustomerSearch}
                 onChange={setNewListCustomerSearch}
                 placeholder="Search customers by name, email or city"
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    if (filteredNewListCustomerOptions.length > 0) {
+                      setNewListPartnerId(filteredNewListCustomerOptions[0].id);
+                    }
+                  }
+                }}
               />
-              <select
-                value={newListPartnerId}
-                onChange={(e) => setNewListPartnerId(e.target.value ? Number(e.target.value) : "")}
-                size={5}
-                className={fieldCls + " !py-1 scroll-quiet"}
+              <div
+                className="max-h-40 overflow-y-auto rounded-lg border border-slate-200 divide-y divide-slate-100 bg-white scroll-quiet"
+                role="listbox"
+                aria-label="Customers"
               >
-                <option value="" className="py-1 px-1 rounded">No customer for now</option>
-                {filteredNewListCustomerOptions.map((c) => (
-                  <option key={c.id} value={c.id} className="py-1 px-1 rounded">
-                    {[c.name, c.email, c.city].filter(Boolean).join(" · ")}
-                  </option>
-                ))}
-              </select>
+                <button
+                  type="button"
+                  onClick={() => setNewListPartnerId("")}
+                  className={`w-full text-left px-3 py-2 text-[12.5px] transition flex items-center justify-between ${
+                    !newListPartnerId ? "bg-teal-50 text-teal-900 font-medium" : "hover:bg-slate-50 text-slate-600"
+                  }`}
+                >
+                  <span>No customer for now</span>
+                  {!newListPartnerId && <Check className="w-3.5 h-3.5 text-teal-600 shrink-0" />}
+                </button>
+                {filteredNewListCustomerOptions.map((c) => {
+                  const isSelected = newListPartnerId === c.id;
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => setNewListPartnerId(c.id)}
+                      className={`w-full text-left px-3 py-2 flex items-center justify-between gap-2 text-[12.5px] transition ${
+                        isSelected ? "bg-teal-50 text-teal-900 font-medium" : "hover:bg-slate-50 text-slate-800"
+                      }`}
+                    >
+                      <span className="truncate">
+                        <span className="font-medium">{c.name}</span>
+                        {(c.email || c.city) && (
+                          <span className="text-slate-400 ml-1.5">
+                            {[c.email, c.city].filter(Boolean).join(" · ")}
+                          </span>
+                        )}
+                      </span>
+                      {isSelected && <Check className="w-3.5 h-3.5 text-teal-600 shrink-0" />}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </Field>
         </form>
@@ -1679,6 +2263,100 @@ export function PriceListsView({ onToast }: PriceListsViewProps) {
           </ul>
         </div>
       </Dialog>
+
+      {/* MODAL 8: Assign Existing Price List to Company */}
+      <Dialog
+        open={isAssignPricelistOpen}
+        onClose={() => !isAssigningPricelist && setIsAssignPricelistOpen(false)}
+        icon={<Users className="w-[18px] h-[18px] text-teal-700" />}
+        title={`Assign price list to ${selectedCompany?.partner_name || "customer"}`}
+        description="Select an existing price list to share with this customer. Both companies will share the same custom rates."
+        size="max-w-xl"
+        footer={
+          <>
+            <button
+              type="button"
+              disabled={isAssigningPricelist}
+              onClick={() => setIsAssignPricelistOpen(false)}
+              className={buttonStyles.secondary}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={isAssigningPricelist || !selectedPricelistToAssign}
+              onClick={handleAssignPricelist}
+              className={buttonStyles.primary}
+            >
+              {isAssigningPricelist ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Check className="w-4 h-4" />
+              )}
+              {isAssigningPricelist ? "Assigning…" : "Assign price list"}
+            </button>
+          </>
+        }
+      >
+        <div className="px-6 py-5 space-y-4 min-h-0 overflow-y-auto scroll-quiet">
+          <SearchInput
+            value={assignSearch}
+            onChange={setAssignSearch}
+            placeholder="Search price lists by name or customer…"
+            autoFocus
+          />
+
+          <div className="max-h-80 overflow-y-auto border border-slate-200 rounded-lg divide-y divide-slate-100">
+            {pricelists
+              .filter((pl) => {
+                if (!assignSearch.trim()) return true;
+                const term = assignSearch.toLowerCase();
+                return (
+                  pl.name.toLowerCase().includes(term) ||
+                  (pl.partner_name && pl.partner_name.toLowerCase().includes(term))
+                );
+              })
+              .map((pl) => {
+                const isSelected = selectedPricelistToAssign === pl.id;
+                return (
+                  <button
+                    key={pl.id}
+                    type="button"
+                    onClick={() => setSelectedPricelistToAssign(pl.id)}
+                    className={`w-full text-left p-3 flex items-start justify-between gap-3 transition ${
+                      isSelected
+                        ? "bg-teal-50/80 border-l-4 border-l-teal-600"
+                        : "hover:bg-slate-50"
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="text-[13.5px] font-medium text-slate-900 truncate">
+                          {pl.name}
+                        </span>
+                        <span className="font-mono text-[11px] text-slate-400">#{pl.id}</span>
+                      </div>
+                      <div className="mt-0.5 text-[12px] text-slate-500 flex items-center gap-2">
+                        <span>{pl.items_count} pricing rules</span>
+                        {pl.partner_name && (
+                          <>
+                            <span>·</span>
+                            <span className="truncate">Currently: {pl.partner_name}</span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                    {isSelected && (
+                      <span className="w-5 h-5 rounded-full bg-teal-600 text-white flex items-center justify-center shrink-0 mt-0.5">
+                        <Check className="w-3 h-3" />
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+          </div>
+        </div>
+      </Dialog>
     </div>
   );
 }
@@ -1698,14 +2376,14 @@ function Field({
   children: React.ReactNode;
 }) {
   return (
-    <label className="block">
+    <div className="block">
       <span className="block mb-1.5 text-[12.5px] font-medium text-slate-700">
         {label}
         {required && <span className="ml-0.5 text-rose-500">*</span>}
       </span>
       {children}
       {hint && <span className="block mt-1 text-[12px] text-slate-500">{hint}</span>}
-    </label>
+    </div>
   );
 }
 
@@ -1714,11 +2392,13 @@ function SearchInput({
   onChange,
   placeholder,
   autoFocus,
+  onKeyDown,
 }: {
   value: string;
   onChange: (v: string) => void;
   placeholder: string;
   autoFocus?: boolean;
+  onKeyDown?: (e: React.KeyboardEvent<HTMLInputElement>) => void;
 }) {
   return (
     <div className="relative">
@@ -1728,6 +2408,7 @@ function SearchInput({
         value={value}
         autoFocus={autoFocus}
         onChange={(e) => onChange(e.target.value)}
+        onKeyDown={onKeyDown}
         placeholder={placeholder}
         aria-label={placeholder}
         className="w-full text-[13px] pl-8 pr-3 py-2 rounded-lg bg-slate-50 ring-1 ring-inset ring-slate-200 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-600/40 transition"

@@ -22,9 +22,10 @@ interface CustomerTableProps {
   onPreviewEmail: (id: number) => void;
 }
 
-type StatusFilter = "all" | "unsent" | "current" | "overdue" | "delivered" | "no-email" | "failed";
+type StatusFilter = "all" | "unsent" | "current" | "overdue" | "delivered" | "no-email" | "failed" | "skipped";
 
-const isUnsent = (c: CustomerAuditItem) => c.status === "unsent" && Boolean(c.email);
+const isSkipped = (c: CustomerAuditItem) => c.status === "skipped" || Boolean(c.is_skipped);
+const isUnsent = (c: CustomerAuditItem) => c.status === "unsent" && Boolean(c.email) && !isSkipped(c);
 
 export function CustomerTable({
   customers,
@@ -47,16 +48,17 @@ export function CustomerTable({
     () => ({
       all: customers.length,
       unsent: customers.filter(isUnsent).length,
-      current: customers.filter((c) => c.status === "current").length,
-      overdue: customers.filter((c) => (c.overdue_amount || 0) > 0).length,
-      delivered: customers.filter((c) => c.is_delivered).length,
-      "no-email": customers.filter((c) => !c.email).length,
-      failed: customers.filter((c) => c.status === "failed").length,
+      current: customers.filter((c) => c.status === "current" && !isSkipped(c)).length,
+      overdue: customers.filter((c) => (c.overdue_amount || 0) > 0 && !isSkipped(c)).length,
+      delivered: customers.filter((c) => c.is_delivered && !isSkipped(c)).length,
+      "no-email": customers.filter((c) => !c.email && !isSkipped(c)).length,
+      failed: customers.filter((c) => c.status === "failed" && !isSkipped(c)).length,
+      skipped: customers.filter(isSkipped).length,
     }),
     [customers]
   );
 
-  // Filtering & sorting (unsent customers always first)
+  // Filtering & sorting (unsent customers always first, skipped customers kept neatly at end)
   const filteredCustomers = useMemo(() => {
     const term = searchTerm.toLowerCase();
     return customers
@@ -67,16 +69,20 @@ export function CustomerTable({
           c.outstanding_id.toString().includes(term);
 
         let matchesStatus = true;
-        if (statusFilter === "overdue") matchesStatus = (c.overdue_amount || 0) > 0;
+        if (statusFilter === "overdue") matchesStatus = (c.overdue_amount || 0) > 0 && !isSkipped(c);
         else if (statusFilter === "unsent") matchesStatus = isUnsent(c);
-        else if (statusFilter === "current") matchesStatus = c.status === "current";
-        else if (statusFilter === "delivered") matchesStatus = c.is_delivered;
-        else if (statusFilter === "no-email") matchesStatus = !c.email;
-        else if (statusFilter === "failed") matchesStatus = c.status === "failed";
+        else if (statusFilter === "current") matchesStatus = c.status === "current" && !isSkipped(c);
+        else if (statusFilter === "delivered") matchesStatus = c.is_delivered && !isSkipped(c);
+        else if (statusFilter === "no-email") matchesStatus = !c.email && !isSkipped(c);
+        else if (statusFilter === "failed") matchesStatus = c.status === "failed" && !isSkipped(c);
+        else if (statusFilter === "skipped") matchesStatus = isSkipped(c);
 
         return matchesSearch && matchesStatus;
       })
       .sort((a, b) => {
+        const aSkipped = isSkipped(a) ? 1 : 0;
+        const bSkipped = isSkipped(b) ? 1 : 0;
+        if (aSkipped !== bSkipped) return aSkipped - bSkipped;
         const aUnsent = isUnsent(a) ? 1 : 0;
         const bUnsent = isUnsent(b) ? 1 : 0;
         if (aUnsent !== bUnsent) return bUnsent - aUnsent;
@@ -92,7 +98,7 @@ export function CustomerTable({
   }, [filteredCustomers]);
 
   const allFilteredSelected = useMemo(() => {
-    const selectable = filteredCustomers.filter((c) => c.email);
+    const selectable = filteredCustomers.filter((c) => c.email && !isSkipped(c));
     if (selectable.length === 0) return false;
     return selectable.every((c) => selectedIds.has(c.outstanding_id));
   }, [filteredCustomers, selectedIds]);
@@ -103,7 +109,11 @@ export function CustomerTable({
   };
 
   const selectFiltered = () =>
-    applySelection(filteredCustomers.filter((c) => Boolean(c.email)).map((c) => c.outstanding_id));
+    applySelection(
+      filteredCustomers
+        .filter((c) => Boolean(c.email) && !isSkipped(c))
+        .map((c) => c.outstanding_id)
+    );
 
   const handleMasterCheckbox = () => {
     if (allFilteredSelected) onClearSelection();
@@ -112,10 +122,13 @@ export function CustomerTable({
 
   const handleSelectOverdueOnly = () =>
     applySelection(
-      customers.filter((c) => (c.overdue_amount || 0) > 0 && Boolean(c.email)).map((c) => c.outstanding_id)
+      customers
+        .filter((c) => (c.overdue_amount || 0) > 0 && Boolean(c.email) && !isSkipped(c))
+        .map((c) => c.outstanding_id)
     );
 
-  const handleSelectUnsentOnly = () => applySelection(customers.filter(isUnsent).map((c) => c.outstanding_id));
+  const handleSelectUnsentOnly = () =>
+    applySelection(customers.filter(isUnsent).map((c) => c.outstanding_id));
 
   const filters: { id: StatusFilter; label: string; dot?: string }[] = [
     { id: "all", label: "All" },
@@ -123,6 +136,7 @@ export function CustomerTable({
     { id: "overdue", label: "Overdue", dot: "bg-rose-500" },
     { id: "current", label: "Within 30d", dot: "bg-slate-400" },
     { id: "delivered", label: "Delivered", dot: "bg-emerald-500" },
+    { id: "skipped", label: "Skipped", dot: "bg-purple-500" },
     { id: "no-email", label: "No email" },
     { id: "failed", label: "Failed" },
   ];
@@ -357,6 +371,8 @@ export function CustomerTable({
                   const isOverdue = (c.overdue_amount || 0) > 0;
                   const emails = parseEmailList(c.email);
                   const state = getDeliveryState(c, emails.length > 0);
+                  const isSkippedCustomer = isSkipped(c);
+                  const canSelectCustomer = emails.length > 0 && !isSkippedCustomer;
                   const isFirstOther =
                     showPinnedUnsent && idx === unsentCustomers.length && otherCustomers.length > 0;
 
@@ -369,19 +385,20 @@ export function CustomerTable({
                         <GroupRow dot="bg-slate-300" label="Delivered and other accounts" count={otherCustomers.length} />
                       )}
                       <tr
-                        onClick={() => emails.length > 0 && onToggleCustomer(c.outstanding_id)}
-                        className={`transition-colors ${emails.length > 0 ? "cursor-pointer" : ""} ${
-                          isSelected ? "bg-teal-50/60" : "hover:bg-slate-50/70"
+                        onClick={() => canSelectCustomer && onToggleCustomer(c.outstanding_id)}
+                        className={`transition-colors ${canSelectCustomer ? "cursor-pointer" : "cursor-default"} ${
+                          isSelected ? "bg-teal-50/60" : isSkippedCustomer ? "bg-purple-50/20" : "hover:bg-slate-50/70"
                         }`}
                       >
                         <td className="py-3 pl-4 pr-2" onClick={(e) => e.stopPropagation()}>
                           <input
                             type="checkbox"
                             checked={isSelected}
-                            disabled={emails.length === 0}
-                            onChange={() => onToggleCustomer(c.outstanding_id)}
+                            disabled={!canSelectCustomer}
+                            title={isSkippedCustomer ? "SOA skipped for this account" : emails.length === 0 ? "Missing email in Odoo" : undefined}
+                            onChange={() => canSelectCustomer && onToggleCustomer(c.outstanding_id)}
                             aria-label={`Select ${c.customer_name}`}
-                            className="h-4 w-4 rounded border-slate-300 accent-teal-700 disabled:opacity-30"
+                            className="h-4 w-4 rounded border-slate-300 accent-teal-700 disabled:opacity-30 cursor-pointer"
                           />
                         </td>
                         <td className="py-3 px-3">

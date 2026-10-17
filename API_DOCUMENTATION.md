@@ -302,6 +302,8 @@ Dispatches a customized Statement of Account email with attached PDF and logs th
 | `custom_subject` | `string` | No | Subject line override |
 | `recipient_email_override` | `string` | No | Override recipient email address |
 | `force_send` | `boolean` | No | If `true`, dispatches immediately without waiting for cron (default: `true`) |
+| `bypass_skip` | `boolean` | No | If `true`, overrides protection for accounts configured to skip SOA (default: `false`) |
+
 
 **Sample Request:**
 ```bash
@@ -328,7 +330,48 @@ curl -X POST "http://localhost:9000/api/v1/emails/send-customized-statement" \
 
 ---
 
-### 3.4 Queue & Failure Operations
+### 3.4 Skipped Accounts & Exclusions (Skip SOA)
+
+Accounts can be marked to skip automated SOA delivery either by unchecking **Send Email** (`followup_email=False`) on `partner.outstanding` in Odoo or via the persistent skip registry (`app/data/skipped_accounts.json`).
+
+Skipped accounts:
+- Are omitted from delivery requirement calculations and do not degrade the delivery rate percentage.
+- Are placed in `skipped_customers` with status `"skipped"` and clearly badged.
+- Are excluded from bulk selection buttons (Select All Filtered, Select Unsent, Select Overdue).
+- Are protected against accidental email dispatch in `/api/v1/emails/send-customized-statement` (unless `bypass_skip=true` is explicitly provided).
+
+#### `GET /api/v1/emails/skipped-accounts`
+Returns all accounts configured to skip SOA dispatch.
+
+**Sample Response (`200 OK`):**
+```json
+[
+  {
+    "outstanding_id": 24,
+    "partner_id": 217,
+    "name": "Chelsea Plaza Hotel",
+    "email": "ar@chelseaplazahoteldubai.com",
+    "reason": "Manually excluded from automated SOA dispatch",
+    "skipped_at": "2026-10-17T19:09:30Z"
+  }
+]
+```
+
+#### `POST /api/v1/emails/skip-soa`
+Toggle or set skip status for an account. Updates Odoo's `followup_email` field and local persistent storage.
+
+**Request Body (`application/json`):**
+```json
+{
+  "outstanding_id": 24,
+  "skip": true,
+  "reason": "Skip SOA for Chelsea Plaza Hotel"
+}
+```
+
+---
+
+### 3.5 Queue & Failure Operations
 
 #### `POST /api/v1/emails/flush-queue`
 Forces Odoo to immediately process and dispatch all queued outgoing emails (`state='outgoing'`).
@@ -455,6 +498,24 @@ Remove a pricing rule from a price list.
 
 #### `GET /api/v1/pricelists/products/options`
 Searchable list of all 93 active sellable products with their standard list price to easily pick products when setting rates.
+
+#### `GET /api/v1/pricelists/{pricelist_id}/compare-invoices`
+Compares unit prices actually billed on customer invoices against the rules configured in this price list template. Flags price matches, overcharges, undercharges, and items without a template rule.
+
+**Query Parameters:**
+| Parameter | Type | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `partner_id` | `int` | `null` | Optional customer ID override |
+| `invoice_id` | `int` | `null` | Optional specific invoice ID filter |
+| `limit` | `int` | `25` | Maximum number of invoices to audit |
+| `state` | `string` | `null` | Filter invoice state (`posted` or `draft`) |
+| `discrepancy_only` | `bool` | `false` | Return only lines with price discrepancies |
+
+#### `GET /api/v1/pricelists/compare/invoice/{invoice_id}`
+Compares line items of a single specific invoice directly against its customer's price list template.
+
+#### `GET /api/v1/pricelists/compare/partner/{partner_id}`
+Compares all recent invoices for a specific customer against their assigned price list template.
 
 ---
 

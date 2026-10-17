@@ -2,7 +2,8 @@ import logging
 from typing import Optional, List, Dict, Any
 from fastapi import APIRouter, HTTPException, Query, Body
 from app.odoo.email_tracker import email_tracker_service, REMINDER_TEMPLATES
-from app.schemas.tracker import SendCustomizedStatementRequest
+from app.services.skip_service import skip_service
+from app.schemas.tracker import SendCustomizedStatementRequest, SkipSOARequest, SkippedAccountItem
 
 logger = logging.getLogger("api.email_tracker")
 router = APIRouter(prefix="/emails", tags=["Outstanding SOA Email Delivery & Audits"])
@@ -70,8 +71,11 @@ def get_monthly_pending(outstanding_id: int):
             "overdue_amount": data.get("overdue_amount", 0.0),
             "total_overdue": data.get("overdue_amount", 0.0),
             "original_amount": data.get("original_amount", 0.0),
+            "invoiced_pending": data.get("invoiced_pending", 0.0),
+            "total_payments": data.get("total_payments", 0.0),
             "monthly_breakdown": data["monthly_breakdown"],
             "invoices": data["invoices"],
+            "payments": data.get("payments", []),
         }
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
@@ -138,6 +142,7 @@ def send_customized_statement(
             custom_note=req.custom_note,
             recipient_email_override=req.recipient_email_override,
             force_send=req.force_send,
+            bypass_skip=getattr(req, "bypass_skip", False),
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -179,3 +184,65 @@ def flush_mail_queue():
         return email_tracker_service.flush_outgoing_queue()
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/skipped-accounts", response_model=List[SkippedAccountItem], summary="List Accounts Configured to Skip SOA")
+def get_skipped_accounts():
+    """
+    Returns all accounts configured to skip Statement of Account (SOA) delivery.
+    Accounts can be skipped either via Odoo's 'Send Email' flag (followup_email=False)
+    or via the local persistent skip registry.
+    """
+    try:
+        return skip_service.get_all_skipped_accounts()
+    except Exception as e:
+        logger.error(f"Error fetching skipped accounts: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/skip-soa", summary="Toggle Skip SOA for an Account")
+def toggle_skip_soa(req: SkipSOARequest = Body(...)):
+    """
+    Enable or disable SOA delivery for a specific account.
+    - If `skip=True`: Sets Odoo's `followup_email` to False and persists in skipped registry.
+    - If `skip=False`: Re-enables Odoo's `followup_email` to True and removes from skipped registry.
+    """
+    try:
+        if req.skip:
+            result = skip_service.skip_account(
+                outstanding_id=req.outstanding_id,
+                reason=req.reason,
+            )
+            return {
+                "outstanding_id": req.outstanding_id,
+                "skip": True,
+                "status": "skipped",
+                "message": f"Successfully skipped SOA for account #{req.outstanding_id} ({result.get('name')}).",
+            }
+        else:
+            result = skip_service.unskip_account(
+                outstanding_id=req.outstanding_id,
+            )
+            return {
+                "outstanding_id": req.outstanding_id,
+                "skip": False,
+                "status": "active",
+                "message": f"Successfully re-enabled SOA for account #{req.outstanding_id}.",
+            }
+    except Exception as e:
+        logger.error(f"Error updating skip SOA status for ID {req.outstanding_id}: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/skip-soa/{outstanding_id}", summary="Set Skip SOA for Account by Path ID")
+def set_skip_soa_by_id(
+    outstanding_id: int,
+    skip: bool = Query(default=True, description="True to skip SOA, False to enable"),
+    reason: Optional[str] = Query(default=None, description="Reason for skipping SOA"),
+):
+    """
+    Quick endpoint to skip or enable SOA for an account by ID.
+    """
+    req = SkipSOARequest(outstanding_id=outstanding_id, skip=skip, reason=reason)
+    return toggle_skip_soa(req)
+

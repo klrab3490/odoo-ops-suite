@@ -88,6 +88,25 @@ class SendCustomizedStatementRequest(BaseModel):
         default=True,
         description="Immediately dispatch via SMTP without waiting for cron"
     )
+    bypass_skip: bool = Field(
+        default=False,
+        description="Override skip protection to allow sending to an account flagged to skip SOA"
+    )
+
+
+class SkipSOARequest(BaseModel):
+    outstanding_id: int = Field(..., description="ID in partner.outstanding model to skip/unskip")
+    skip: bool = Field(default=True, description="True to skip SOA for this account, False to enable")
+    reason: Optional[str] = Field(default=None, description="Optional explanation for why SOA is skipped")
+
+
+class SkippedAccountItem(BaseModel):
+    outstanding_id: int
+    partner_id: Optional[int] = None
+    name: str
+    email: Optional[str] = None
+    reason: Optional[str] = None
+    skipped_at: Optional[str] = None
 
 
 class RetryEmailsRequest(BaseModel):
@@ -99,3 +118,4 @@ class RetryEmailsRequest(BaseModel):
         default=None,
         description="Date (YYYY-MM-DD) of failed emails to retry. Defaults to today."
     )
+

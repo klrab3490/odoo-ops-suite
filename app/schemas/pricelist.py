@@ -125,3 +125,110 @@ class ProductOption(BaseModel):
     product_tmpl_id: Optional[int] = None
     product_tmpl_name: Optional[str] = None
     uom_name: Optional[str] = None
+
+
+class PriceComparisonLine(BaseModel):
+    id: int
+    move_id: int
+    invoice_number: str
+    invoice_date: Optional[str] = None
+    invoice_state: str = "posted"
+    partner_id: int
+    partner_name: str
+    product_id: int
+    product_name: str
+    product_code: Optional[str] = None
+    product_tmpl_id: Optional[int] = None
+    quantity: float
+    invoiced_unit_price: float
+    discount: float = 0.0
+    effective_unit_price: float
+    pricelist_unit_price: Optional[float] = None
+    pricelist_rule_id: Optional[int] = None
+    price_diff: float = 0.0
+    price_diff_percent: float = 0.0
+    line_subtotal: float = 0.0
+    line_variance: float = 0.0
+    status: str  # "match", "overcharge", "undercharge", "not_in_pricelist"
+    note: Optional[str] = None
+
+
+class PriceComparisonSummary(BaseModel):
+    total_lines: int = 0
+    matched_lines: int = 0
+    discrepancy_lines: int = 0
+    overcharged_lines: int = 0
+    undercharged_lines: int = 0
+    not_in_pricelist_lines: int = 0
+    match_rate_percentage: float = 100.0
+    total_invoiced_amount: float = 0.0
+    net_variance_amount: float = 0.0
+    invoices_audited_count: int = 0
+    invoices_with_discrepancies_count: int = 0
+
+
+class PriceComparisonResponse(BaseModel):
+    pricelist_id: int
+    pricelist_name: str
+    currency_symbol: str = "AED"
+    partner_id: Optional[int] = None
+    partner_name: Optional[str] = None
+    date_filter: Optional[str] = "this_or_last_month"
+    summary: PriceComparisonSummary
+    lines: List[PriceComparisonLine] = []
+
+
+class CompanyPricingItem(BaseModel):
+    partner_id: int
+    partner_name: str = "Unnamed Company"
+    email: Optional[str] = None
+    phone: Optional[str] = None
+    mobile: Optional[str] = None
+    street: Optional[str] = None
+    street2: Optional[str] = None
+    city: Optional[str] = None
+    zip: Optional[str] = None
+    state_id: Optional[List[Any]] = None
+    country_id: Optional[List[Any]] = None
+
+    # Pricelist association
+    pricelist_id: Optional[int] = None
+    pricelist_name: Optional[str] = None
+    currency_id: Optional[List[Any]] = None
+    items_count: int = 0
+    has_pricelist: bool = False
+    shared_companies_count: int = 1
+    shared_with_company_names: List[str] = []
+
+    # Monthly delivery & conflict flags
+    has_delivery_this_month: bool = False
+    invoices_this_month_count: int = 0
+    has_price_conflict_this_month: bool = False
+    conflict_count: int = 0
+    conflict_summary: Optional[str] = None
+    total_invoiced_this_month: float = 0.0
+
+
+class CompanyPricingListResponse(BaseModel):
+    total_companies: int
+    companies_with_pricelist: int
+    companies_without_pricelist: int
+    companies_with_deliveries_this_month: int
+    companies_with_conflicts_this_month: int
+    companies: List[CompanyPricingItem]
+
+
+class ApplyInvoicePriceRequest(BaseModel):
+    pricelist_id: Optional[int] = None
+    partner_id: Optional[int] = None
+    product_id: int
+    product_tmpl_id: Optional[int] = None
+    rule_id: Optional[int] = None
+    new_price: float
+    min_quantity: float = 1.0
+
+
+class BatchApplyInvoicePriceRequest(BaseModel):
+    items: List[ApplyInvoicePriceRequest]
+
+

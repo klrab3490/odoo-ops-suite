@@ -1,4 +1,6 @@
 import re
+import time
+import datetime
 import logging
 from typing import List, Optional, Any, Dict
 from fastapi import APIRouter, HTTPException, Path, Query, Body
@@ -15,6 +17,13 @@ from app.schemas.pricelist import (
     PricelistPartnerInfo,
     PricelistPartnerUpdate,
     CustomerOption,
+    PriceComparisonLine,
+    PriceComparisonSummary,
+    PriceComparisonResponse,
+    CompanyPricingItem,
+    CompanyPricingListResponse,
+    ApplyInvoicePriceRequest,
+    BatchApplyInvoicePriceRequest,
 )
 
 logger = logging.getLogger("api.pricelists")
@@ -91,6 +100,11 @@ def _format_item_record(rec: Dict[str, Any]) -> PricelistItemResponse:
     prod_name, prod_code = _extract_name_code(target_str)
     cleaned["product_name"] = prod_name or cleaned.get("display_name") or "Unnamed Item"
     cleaned["product_code"] = prod_code
+    if "min_quantity" in cleaned and cleaned["min_quantity"] is not None:
+        try:
+            cleaned["min_quantity"] = float(max(1, round(float(cleaned["min_quantity"]))))
+        except (ValueError, TypeError):
+            cleaned["min_quantity"] = 1.0
 
     return PricelistItemResponse(**cleaned)
 
@@ -315,6 +329,460 @@ def search_all_pricelist_items(
     except Exception as e:
         logger.error(f"Error querying pricelist items: {e}")
         raise HTTPException(status_code=500, detail=f"Failed to query pricelist items: {str(e)}")
+
+
+_COMPANIES_OVERVIEW_CACHE: Dict[str, Any] = {"data": None, "timestamp": 0.0}
+_CACHE_TTL_SECONDS = 60.0
+
+
+def invalidate_companies_overview_cache():
+    global _COMPANIES_OVERVIEW_CACHE
+    _COMPANIES_OVERVIEW_CACHE = {"data": None, "timestamp": 0.0}
+
+
+@router.get("/companies-overview", response_model=CompanyPricingListResponse, summary="Get All Companies with Pricelist & Monthly Delivery Conflict Status")
+def get_companies_overview(
+    refresh: bool = Query(False, description="Force refresh bypass cache"),
+):
+    """
+    Fetch all customer companies from Odoo, mapping each to its custom price list,
+    this month's deliveries/invoices, and detecting any invoice price conflicts.
+    """
+    global _COMPANIES_OVERVIEW_CACHE
+    now = time.time()
+    if not refresh and _COMPANIES_OVERVIEW_CACHE["data"] is not None:
+        if now - _COMPANIES_OVERVIEW_CACHE["timestamp"] < _CACHE_TTL_SECONDS:
+            return _COMPANIES_OVERVIEW_CACHE["data"]
+
+    try:
+        # 1. Fetch all customer companies (is_company=True)
+        companies_raw = odoo_client.search_read(
+            "res.partner",
+            domain=[("is_company", "=", True)],
+            fields=[
+                "id",
+                "name",
+                "email",
+                "phone",
+                "mobile",
+                "street",
+                "street2",
+                "city",
+                "zip",
+                "state_id",
+                "country_id",
+                "specific_property_product_pricelist",
+                "property_product_pricelist",
+            ],
+            order="name asc",
+            limit=1000,
+        )
+
+        # 2. Fetch all active pricelists
+        pricelists_raw = odoo_client.search_read(
+            "product.pricelist",
+            domain=[("active", "=", True)],
+            fields=["id", "name", "currency_id", "item_ids"],
+            order="name asc",
+            limit=500,
+        )
+        pl_by_id = {p["id"]: p for p in pricelists_raw}
+        pl_by_clean_name = {}
+        for p in pricelists_raw:
+            clean = re.sub(r"\(aed\)", "", p["name"], flags=re.I).strip().lower()
+            if clean:
+                pl_by_clean_name[clean] = p
+
+        # 3. Fetch this month & last month's posted customer invoices
+        today = datetime.date.today()
+        first_of_this_month = today.replace(day=1)
+        prev_month_end = first_of_this_month - datetime.timedelta(days=1)
+        start_of_period = prev_month_end.replace(day=1).isoformat()
+        invoices_raw = odoo_client.search_read(
+            "account.move",
+            domain=[
+                ("move_type", "in", ["out_invoice", "out_refund"]),
+                ("state", "=", "posted"),
+                ("invoice_date", ">=", start_of_period),
+            ],
+            fields=["id", "partner_id", "amount_total", "invoice_date"],
+            limit=2000,
+        )
+
+        # Partner monthly invoice stats
+        partner_inv_counts: Dict[int, int] = {}
+        partner_inv_totals: Dict[int, float] = {}
+        inv_ids = []
+        for inv in invoices_raw:
+            inv_ids.append(inv["id"])
+            p_field = inv.get("partner_id")
+            if p_field and isinstance(p_field, (list, tuple)):
+                p_id = p_field[0]
+                partner_inv_counts[p_id] = partner_inv_counts.get(p_id, 0) + 1
+                partner_inv_totals[p_id] = partner_inv_totals.get(p_id, 0.0) + float(inv.get("amount_total") or 0.0)
+
+        # 4. Resolve partner to pricelist
+        partner_to_pl_id: Dict[int, int] = {}
+        relevant_pl_ids = set()
+
+        for c in companies_raw:
+            c_id = c["id"]
+            matched_pl_id = None
+            spec = c.get("specific_property_product_pricelist")
+            if spec and isinstance(spec, (list, tuple)) and spec[0] in pl_by_id:
+                matched_pl_id = spec[0]
+            elif c.get("name"):
+                c_clean = re.sub(r"\(aed\)", "", c["name"], flags=re.I).strip().lower()
+                if c_clean in pl_by_clean_name:
+                    matched_pl_id = pl_by_clean_name[c_clean]["id"]
+
+            if matched_pl_id:
+                partner_to_pl_id[c_id] = matched_pl_id
+                if c_id in partner_inv_counts:
+                    relevant_pl_ids.add(matched_pl_id)
+
+        # 5. Fetch rules only for pricelists that had deliveries this month
+        rules_by_pl_prod: Dict[tuple[int, int], Dict[str, Any]] = {}
+        rules_by_pl_tmpl: Dict[tuple[int, int], Dict[str, Any]] = {}
+        if relevant_pl_ids:
+            items_raw = odoo_client.search_read(
+                "product.pricelist.item",
+                domain=[("pricelist_id", "in", list(relevant_pl_ids))],
+                fields=["id", "pricelist_id", "applied_on", "product_tmpl_id", "product_id", "fixed_price", "compute_price"],
+                limit=5000,
+            )
+            for it in items_raw:
+                pl_ref = it.get("pricelist_id")
+                pl_id = pl_ref[0] if isinstance(pl_ref, (list, tuple)) else pl_ref
+                if it.get("product_id") and isinstance(it["product_id"], (list, tuple)):
+                    rules_by_pl_prod[(pl_id, it["product_id"][0])] = it
+                if it.get("product_tmpl_id") and isinstance(it["product_tmpl_id"], (list, tuple)):
+                    rules_by_pl_tmpl[(pl_id, it["product_tmpl_id"][0])] = it
+
+        # 6. Fetch lines for this month's invoices to detect price conflicts
+        partner_conflicts: Dict[int, List[Dict[str, Any]]] = {}
+        if inv_ids:
+            lines_raw = odoo_client.search_read(
+                "account.move.line",
+                domain=[("move_id", "in", inv_ids), ("display_type", "=", "product")],
+                fields=["id", "move_id", "partner_id", "product_id", "price_unit", "discount"],
+                limit=3000,
+            )
+            for l in lines_raw:
+                p_field = l.get("partner_id")
+                prod_field = l.get("product_id")
+                if not p_field or not prod_field or not isinstance(p_field, (list, tuple)) or not isinstance(prod_field, (list, tuple)):
+                    continue
+
+                p_id = p_field[0]
+                prod_id = prod_field[0]
+                pl_id = partner_to_pl_id.get(p_id)
+                if not pl_id:
+                    continue
+
+                # Calculate effective invoiced unit price
+                price_unit = float(l.get("price_unit") or 0.0)
+                discount = float(l.get("discount") or 0.0)
+                eff_price = round(price_unit * (1.0 - (discount / 100.0)), 2)
+
+                rule = rules_by_pl_prod.get((pl_id, prod_id))
+                if not rule:
+                    partner_conflicts.setdefault(p_id, []).append({
+                        "type": "not_in_template",
+                        "invoiced_price": eff_price,
+                        "template_price": None,
+                    })
+                else:
+                    template_price = round(float(rule.get("fixed_price") or 0.0), 2)
+                    if abs(eff_price - template_price) > 0.01:
+                        partner_conflicts.setdefault(p_id, []).append({
+                            "type": "price_diff",
+                            "invoiced_price": eff_price,
+                            "template_price": template_price,
+                            "diff": round(eff_price - template_price, 2),
+                        })
+
+        # Map pl_id to list of companies that use it (for shared pricelist detection)
+        pl_to_companies: Dict[int, List[str]] = {}
+        for c in companies_raw:
+            c_id = c["id"]
+            c_name = (c.get("name") or c.get("display_name") or f"Company #{c_id}").strip()
+            c_pl_id = partner_to_pl_id.get(c_id)
+            if c_pl_id:
+                pl_to_companies.setdefault(c_pl_id, []).append(c_name)
+
+        # 7. Construct CompanyPricingItem list
+        company_items: List[CompanyPricingItem] = []
+        for c in companies_raw:
+            c_id = c["id"]
+            c_name = (c.get("name") or c.get("display_name") or f"Company #{c_id}").strip()
+            pl_id = partner_to_pl_id.get(c_id)
+            pl_info = pl_by_id.get(pl_id) if pl_id else None
+
+            all_sharing = pl_to_companies.get(pl_id, []) if pl_id else []
+            shared_count = len(all_sharing)
+            shared_with = [name for name in all_sharing if name != c_name]
+
+            inv_count = partner_inv_counts.get(c_id, 0)
+            inv_total = round(partner_inv_totals.get(c_id, 0.0), 2)
+            has_delivery = inv_count > 0
+
+            conflicts = partner_conflicts.get(c_id, [])
+            has_conflict = len(conflicts) > 0
+
+            conflict_summary = None
+            if has_conflict:
+                diff_count = sum(1 for x in conflicts if x["type"] == "price_diff")
+                missing_count = sum(1 for x in conflicts if x["type"] == "not_in_template")
+                parts = []
+                if diff_count:
+                    parts.append(f"{diff_count} price discrepancy line{'s' if diff_count > 1 else ''}")
+                if missing_count:
+                    parts.append(f"{missing_count} product{'s' if missing_count > 1 else ''} not in template")
+                conflict_summary = " & ".join(parts)
+
+            pl_name = pl_info.get("name") if (pl_info and pl_info.get("name") is not False) else None
+
+            company_items.append(
+                CompanyPricingItem(
+                    partner_id=c_id,
+                    partner_name=c_name,
+                    email=None if c.get("email") is False else c.get("email"),
+                    phone=None if c.get("phone") is False else c.get("phone"),
+                    mobile=None if c.get("mobile") is False else c.get("mobile"),
+                    street=None if c.get("street") is False else c.get("street"),
+                    street2=None if c.get("street2") is False else c.get("street2"),
+                    city=None if c.get("city") is False else c.get("city"),
+                    zip=None if c.get("zip") is False else c.get("zip"),
+                    state_id=None if c.get("state_id") is False else c.get("state_id"),
+                    country_id=None if c.get("country_id") is False else c.get("country_id"),
+                    pricelist_id=pl_id,
+                    pricelist_name=pl_name,
+                    currency_id=None if not pl_info or pl_info.get("currency_id") is False else pl_info.get("currency_id"),
+                    items_count=len(pl_info.get("item_ids") or []) if pl_info else 0,
+                    has_pricelist=bool(pl_id),
+                    shared_companies_count=shared_count,
+                    shared_with_company_names=shared_with,
+                    has_delivery_this_month=has_delivery,
+                    invoices_this_month_count=inv_count,
+                    has_price_conflict_this_month=has_conflict,
+                    conflict_count=len(conflicts),
+                    conflict_summary=conflict_summary,
+                    total_invoiced_this_month=inv_total,
+                )
+            )
+
+        # Sort order:
+        # 1. Price conflict this month (descending by conflict count)
+        # 2. Delivered this month (descending by invoice count)
+        # 3. Has pricelist
+        # 4. Partner name asc
+        company_items.sort(
+            key=lambda x: (
+                0 if x.has_price_conflict_this_month else (1 if x.has_delivery_this_month else (2 if x.has_pricelist else 3)),
+                -x.conflict_count,
+                -x.invoices_this_month_count,
+                x.partner_name.lower(),
+            )
+        )
+
+        response = CompanyPricingListResponse(
+            total_companies=len(company_items),
+            companies_with_pricelist=sum(1 for c in company_items if c.has_pricelist),
+            companies_without_pricelist=sum(1 for c in company_items if not c.has_pricelist),
+            companies_with_deliveries_this_month=sum(1 for c in company_items if c.has_delivery_this_month),
+            companies_with_conflicts_this_month=sum(1 for c in company_items if c.has_price_conflict_this_month),
+            companies=company_items,
+        )
+
+        _COMPANIES_OVERVIEW_CACHE = {"data": response, "timestamp": now}
+        return response
+
+    except Exception as e:
+        logger.error(f"Error generating companies pricing overview: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to generate companies pricing overview: {str(e)}")
+
+
+@router.post("/apply-invoice-price", response_model=PricelistItemResponse, summary="Directly Update or Add Pricelist Rule from Invoice")
+def apply_invoice_price(payload: ApplyInvoicePriceRequest):
+    """
+    Directly update an existing price rule or create a new price rule on the template
+    to match the invoiced price.
+    """
+    try:
+        invalidate_companies_overview_cache()
+        target_pricelist_id = payload.pricelist_id
+
+        # 1. If rule_id is provided, update existing rule
+        if payload.rule_id:
+            rule_recs = odoo_client.search_read(
+                "product.pricelist.item",
+                domain=[("id", "=", payload.rule_id)],
+                fields=["id", "pricelist_id"],
+                limit=1,
+            )
+            if not rule_recs:
+                raise HTTPException(status_code=404, detail=f"Price list rule ID {payload.rule_id} not found.")
+
+            odoo_client.write(
+                "product.pricelist.item",
+                [payload.rule_id],
+                {"fixed_price": payload.new_price, "compute_price": "fixed"},
+            )
+            updated = odoo_client.search_read(
+                "product.pricelist.item",
+                domain=[("id", "=", payload.rule_id)],
+                fields=PRICELIST_ITEM_FIELDS,
+                limit=1,
+            )
+            return _format_item_record(updated[0])
+
+        # 2. If no rule_id, ensure target_pricelist_id exists
+        if not target_pricelist_id and payload.partner_id:
+            partner_recs = odoo_client.search_read(
+                "res.partner",
+                domain=[("id", "=", payload.partner_id)],
+                fields=["id", "name", "specific_property_product_pricelist"],
+                limit=1,
+            )
+            if partner_recs:
+                spec = partner_recs[0].get("specific_property_product_pricelist")
+                if spec and isinstance(spec, (list, tuple)):
+                    target_pricelist_id = spec[0]
+                else:
+                    # Create custom pricelist for partner
+                    p_name = partner_recs[0]["name"]
+                    target_pricelist_id = odoo_client.create(
+                        "product.pricelist",
+                        {"name": f"{p_name} (AED)", "currency_id": 128},
+                    )
+                    odoo_client.write(
+                        "res.partner",
+                        [payload.partner_id],
+                        {"specific_property_product_pricelist": target_pricelist_id},
+                    )
+
+        if not target_pricelist_id:
+            raise HTTPException(status_code=400, detail="Missing pricelist_id or partner_id to apply price rule.")
+
+        # Check if a rule for this product already exists on this pricelist
+        existing_rules = odoo_client.search_read(
+            "product.pricelist.item",
+            domain=[
+                ("pricelist_id", "=", target_pricelist_id),
+                ("product_id", "=", payload.product_id),
+            ],
+            fields=["id"],
+            limit=1,
+        )
+        if existing_rules:
+            existing_id = existing_rules[0]["id"]
+            odoo_client.write(
+                "product.pricelist.item",
+                [existing_id],
+                {"fixed_price": payload.new_price, "compute_price": "fixed"},
+            )
+            updated = odoo_client.search_read(
+                "product.pricelist.item",
+                domain=[("id", "=", existing_id)],
+                fields=PRICELIST_ITEM_FIELDS,
+                limit=1,
+            )
+            return _format_item_record(updated[0])
+
+        # Create new rule
+        vals: Dict[str, Any] = {
+            "pricelist_id": target_pricelist_id,
+            "applied_on": "0_product_variant",
+            "product_id": payload.product_id,
+            "compute_price": "fixed",
+            "fixed_price": payload.new_price,
+            "min_quantity": payload.min_quantity or 1.0,
+        }
+        if payload.product_tmpl_id:
+            vals["product_tmpl_id"] = payload.product_tmpl_id
+
+        new_rule_id = odoo_client.create("product.pricelist.item", vals)
+        new_rule = odoo_client.search_read(
+            "product.pricelist.item",
+            domain=[("id", "=", new_rule_id)],
+            fields=PRICELIST_ITEM_FIELDS,
+            limit=1,
+        )
+        return _format_item_record(new_rule[0])
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error applying invoice price to pricelist: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to apply price rule: {str(e)}")
+
+
+@router.post("/batch-apply-invoice-price", summary="Batch Apply Multiple Invoice Prices to Pricelist")
+def batch_apply_invoice_price(payload: BatchApplyInvoicePriceRequest):
+    """Batch apply multiple invoice prices to their pricelists."""
+    applied = 0
+    errors = []
+    for item in payload.items:
+        try:
+            apply_invoice_price(item)
+            applied += 1
+        except Exception as e:
+            errors.append(str(e))
+    return {
+        "success": True,
+        "applied_count": applied,
+        "failed_count": len(errors),
+        "errors": errors,
+    }
+
+
+@router.post("/create-for-partner/{partner_id}", response_model=PricelistDetailResponse, summary="Create & Assign New Price List for Customer")
+def create_pricelist_for_partner(
+    partner_id: int = Path(..., description="Customer ID"),
+    currency_id: int = Query(128, description="Currency ID (default 128 for AED)"),
+):
+    """
+    1-click creation of a custom price list for a company that does not have one,
+    automatically linking the partner's specific_property_product_pricelist.
+    """
+    try:
+        invalidate_companies_overview_cache()
+        partner_recs = odoo_client.search_read(
+            "res.partner",
+            domain=[("id", "=", partner_id)],
+            fields=PARTNER_FIELDS,
+            limit=1,
+        )
+        if not partner_recs:
+            raise HTTPException(status_code=404, detail=f"Customer ID {partner_id} not found.")
+
+        p = partner_recs[0]
+        pl_name = f"{p['name']} (AED)"
+
+        # Check if already has one
+        existing = odoo_client.search_read(
+            "product.pricelist",
+            domain=[("name", "=", pl_name)],
+            fields=["id"],
+            limit=1,
+        )
+        if existing:
+            pl_id = existing[0]["id"]
+        else:
+            pl_id = odoo_client.create("product.pricelist", {"name": pl_name, "currency_id": currency_id})
+
+        # Link to partner
+        odoo_client.write("res.partner", [partner_id], {"specific_property_product_pricelist": pl_id})
+
+        # Return detail response
+        return get_pricelist_detail(pl_id)
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error creating price list for partner {partner_id}: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to create price list: {str(e)}")
 
 
 @router.get("/{pricelist_id}", response_model=PricelistDetailResponse, summary="Get Price List Details, Items & Partner")
@@ -659,7 +1127,7 @@ def create_pricelist_item(payload: PricelistItemCreate):
         vals: Dict[str, Any] = {
             "pricelist_id": payload.pricelist_id,
             "applied_on": payload.applied_on,
-            "min_quantity": payload.min_quantity,
+            "min_quantity": float(max(1, round(float(payload.min_quantity or 1.0)))),
             "compute_price": payload.compute_price,
             "fixed_price": payload.fixed_price,
             "percent_price": payload.percent_price,
@@ -707,7 +1175,7 @@ def update_pricelist_item(
         if payload.fixed_price is not None:
             vals["fixed_price"] = payload.fixed_price
         if payload.min_quantity is not None:
-            vals["min_quantity"] = payload.min_quantity
+            vals["min_quantity"] = float(max(1, round(float(payload.min_quantity))))
         if payload.compute_price is not None:
             vals["compute_price"] = payload.compute_price
         if payload.percent_price is not None:
@@ -750,3 +1218,514 @@ def delete_pricelist_item(
     except Exception as e:
         logger.error(f"Error deleting pricelist item {item_id}: {e}")
         raise HTTPException(status_code=500, detail=f"Failed to delete pricing rule: {str(e)}")
+
+
+def _audit_invoices_against_pricelist(
+    pricelist_id: int,
+    partner_id: Optional[int] = None,
+    invoice_id: Optional[int] = None,
+    limit_invoices: int = 50,
+    state: Optional[str] = None,
+    discrepancy_only: bool = False,
+    date_filter: Optional[str] = "this_or_last_month",
+) -> PriceComparisonResponse:
+    """
+    Audits invoiced prices against a pricelist template:
+    Retrieves invoices and line items from Odoo, compares unit prices charged
+    against the rules configured in the pricelist template, and calculates
+    financial variance and match rates.
+    """
+    # 1. Fetch pricelist details
+    pl_records = odoo_client.search_read(
+        "product.pricelist",
+        domain=[("id", "=", pricelist_id)],
+        fields=["id", "name", "currency_id"],
+        limit=1,
+    )
+    if not pl_records:
+        raise HTTPException(status_code=404, detail=f"Price list with ID {pricelist_id} not found.")
+
+    pl = pl_records[0]
+    currency_symbol = "AED"
+    if pl.get("currency_id") and isinstance(pl["currency_id"], (list, tuple)):
+        currency_symbol = pl["currency_id"][1]
+
+    # 2. Fetch pricelist items
+    items = odoo_client.search_read(
+        "product.pricelist.item",
+        domain=[("pricelist_id", "=", pricelist_id)],
+        fields=[
+            "id",
+            "applied_on",
+            "product_tmpl_id",
+            "product_id",
+            "categ_id",
+            "min_quantity",
+            "compute_price",
+            "fixed_price",
+            "percent_price",
+            "date_start",
+            "date_end",
+        ],
+        order="id desc",
+    )
+
+    # 3. Determine target partner
+    resolved_partner_id = partner_id
+    resolved_partner_name = None
+    if not resolved_partner_id and not invoice_id:
+        linked_partners = odoo_client.search_read(
+            "res.partner",
+            domain=[("specific_property_product_pricelist", "=", pricelist_id)],
+            fields=["id", "name"],
+            order="is_company desc, id asc",
+            limit=1,
+        )
+        if linked_partners:
+            resolved_partner_id = linked_partners[0]["id"]
+            resolved_partner_name = linked_partners[0]["name"]
+        else:
+            clean_name = pl["name"].replace("(AED)", "").strip()
+            if clean_name and clean_name.lower() != "default":
+                fallback_partners = odoo_client.search_read(
+                    "res.partner",
+                    domain=[("name", "ilike", clean_name)],
+                    fields=["id", "name"],
+                    limit=1,
+                )
+                if fallback_partners:
+                    resolved_partner_id = fallback_partners[0]["id"]
+                    resolved_partner_name = fallback_partners[0]["name"]
+    elif resolved_partner_id:
+        p_rec = odoo_client.search_read(
+            "res.partner",
+            domain=[("id", "=", resolved_partner_id)],
+            fields=["id", "name"],
+            limit=1,
+        )
+        if p_rec:
+            resolved_partner_name = p_rec[0]["name"]
+
+    # 4. Fetch Invoices
+    inv_domain: List[Any] = [("move_type", "in", ["out_invoice", "out_refund"])]
+    if invoice_id:
+        inv_domain.append(("id", "=", invoice_id))
+    else:
+        inv_domain.append(("state", "!=", "cancel"))
+        if resolved_partner_id:
+            inv_domain.append(("partner_id", "=", resolved_partner_id))
+        if state:
+            inv_domain.append(("state", "=", state))
+
+        # Filter invoices to this month or last month (or requested date period)
+        today = datetime.date.today()
+        first_of_this_month = today.replace(day=1)
+        prev_month_end = first_of_this_month - datetime.timedelta(days=1)
+        first_of_prev_month = prev_month_end.replace(day=1)
+
+        if date_filter == "this_month":
+            inv_domain.append(("invoice_date", ">=", first_of_this_month.isoformat()))
+        elif date_filter == "last_month":
+            inv_domain.extend([
+                ("invoice_date", ">=", first_of_prev_month.isoformat()),
+                ("invoice_date", "<=", prev_month_end.isoformat()),
+            ])
+        elif date_filter in ("this_or_last_month", "recent", None):
+            inv_domain.append(("invoice_date", ">=", first_of_prev_month.isoformat()))
+        # elif date_filter == "all": no date constraint
+
+    invoices = odoo_client.search_read(
+        "account.move",
+        domain=inv_domain,
+        fields=["id", "name", "invoice_date", "state", "partner_id", "invoice_line_ids"],
+        order="invoice_date desc, id desc",
+        limit=limit_invoices,
+    )
+
+    if not invoices:
+        return PriceComparisonResponse(
+            pricelist_id=pl["id"],
+            pricelist_name=pl["name"],
+            currency_symbol=currency_symbol,
+            partner_id=resolved_partner_id,
+            partner_name=resolved_partner_name,
+            date_filter=date_filter,
+            summary=PriceComparisonSummary(),
+            lines=[],
+        )
+
+    if not resolved_partner_name and invoices[0].get("partner_id") and isinstance(invoices[0]["partner_id"], (list, tuple)):
+        resolved_partner_id = invoices[0]["partner_id"][0]
+        resolved_partner_name = invoices[0]["partner_id"][1]
+
+    # 5. Fetch Invoice Lines
+    invoice_map = {inv["id"]: inv for inv in invoices}
+    all_line_ids: List[int] = []
+    for inv in invoices:
+        all_line_ids.extend(inv.get("invoice_line_ids") or [])
+
+    if not all_line_ids:
+        return PriceComparisonResponse(
+            pricelist_id=pl["id"],
+            pricelist_name=pl["name"],
+            currency_symbol=currency_symbol,
+            partner_id=resolved_partner_id,
+            partner_name=resolved_partner_name,
+            date_filter=date_filter,
+            summary=PriceComparisonSummary(invoices_audited_count=len(invoices)),
+            lines=[],
+        )
+
+    lines_data = odoo_client.search_read(
+        "account.move.line",
+        domain=[
+            ("id", "in", all_line_ids),
+            ("display_type", "in", ["product", False]),
+            ("product_id", "!=", False),
+        ],
+        fields=["id", "move_id", "product_id", "quantity", "price_unit", "discount", "price_subtotal", "name"],
+        order="id desc",
+    )
+
+    # 6. Fetch products to get template and category info
+    prod_ids = list({
+        ld["product_id"][0]
+        for ld in lines_data
+        if ld.get("product_id") and isinstance(ld["product_id"], (list, tuple))
+    })
+    products_data = odoo_client.search_read(
+        "product.product",
+        domain=[("id", "in", prod_ids)],
+        fields=["id", "name", "default_code", "product_tmpl_id", "categ_id", "list_price"],
+    )
+    prod_map = {p["id"]: p for p in products_data}
+
+    # 7. Compare each invoice line with pricelist rules
+    comparison_lines: List[PriceComparisonLine] = []
+    for ld in lines_data:
+        move_info = ld.get("move_id")
+        move_id = move_info[0] if isinstance(move_info, (list, tuple)) else ld.get("id")
+        inv = invoice_map.get(move_id, {})
+        inv_num = inv.get("name") or (move_info[1] if isinstance(move_info, (list, tuple)) else f"INV#{move_id}")
+        inv_date = inv.get("invoice_date") or ""
+        inv_state = inv.get("state") or "posted"
+        inv_partner = inv.get("partner_id")
+        part_id = inv_partner[0] if isinstance(inv_partner, (list, tuple)) else (resolved_partner_id or 0)
+        part_name = inv_partner[1] if isinstance(inv_partner, (list, tuple)) else (resolved_partner_name or "Unknown")
+
+        p_raw = ld.get("product_id")
+        p_id = p_raw[0] if isinstance(p_raw, (list, tuple)) else 0
+        p_info = prod_map.get(p_id, {})
+
+        raw_p_name = p_info.get("name") or (p_raw[1] if isinstance(p_raw, (list, tuple)) else ld.get("name") or "Product")
+        clean_p_name, extracted_code = _extract_name_code(raw_p_name)
+        p_code = p_info.get("default_code") or extracted_code
+
+        tmpl_info = p_info.get("product_tmpl_id")
+        tmpl_id = tmpl_info[0] if isinstance(tmpl_info, (list, tuple)) else None
+
+        categ_info = p_info.get("categ_id")
+        categ_id = categ_info[0] if isinstance(categ_info, (list, tuple)) else None
+
+        qty = float(ld.get("quantity") or 0.0)
+        invoiced_unit_price = float(ld.get("price_unit") or 0.0)
+        discount = float(ld.get("discount") or 0.0)
+        effective_unit_price = round(invoiced_unit_price * (1.0 - (discount / 100.0)), 2)
+        line_subtotal = round(float(ld.get("price_subtotal") or (qty * effective_unit_price)), 2)
+
+        # Match pricelist rule based on date and quantity
+        valid_rules: List[Dict[str, Any]] = []
+        for r in items:
+            d_start = r.get("date_start")
+            d_end = r.get("date_end")
+            if inv_date:
+                if d_start and d_start > inv_date:
+                    continue
+                if d_end and d_end < inv_date:
+                    continue
+            min_q = float(r.get("min_quantity") or 0.0)
+            if min_q > abs(qty):
+                continue
+            valid_rules.append(r)
+
+        matched_rule: Optional[Dict[str, Any]] = None
+
+        # 1. Specific variant rule
+        for r in valid_rules:
+            r_p = r.get("product_id")
+            if r_p and isinstance(r_p, (list, tuple)) and r_p[0] == p_id:
+                matched_rule = r
+                break
+
+        # 2. Template rule
+        if not matched_rule and tmpl_id:
+            for r in valid_rules:
+                r_t = r.get("product_tmpl_id")
+                if r_t and isinstance(r_t, (list, tuple)) and r_t[0] == tmpl_id:
+                    matched_rule = r
+                    break
+
+        # 3. Category rule
+        if not matched_rule and categ_id:
+            for r in valid_rules:
+                r_c = r.get("categ_id")
+                if r_c and isinstance(r_c, (list, tuple)) and r_c[0] == categ_id:
+                    matched_rule = r
+                    break
+
+        # 4. Global rule
+        if not matched_rule:
+            for r in valid_rules:
+                if r.get("applied_on") == "3_global":
+                    matched_rule = r
+                    break
+
+        # Calculate expected price
+        expected_price: Optional[float] = None
+        rule_id: Optional[int] = None
+        if matched_rule:
+            rule_id = matched_rule["id"]
+            compute = matched_rule.get("compute_price") or "fixed"
+            if compute == "fixed":
+                expected_price = round(float(matched_rule.get("fixed_price") or 0.0), 2)
+            elif compute == "percentage":
+                base_p = float(p_info.get("list_price") or 0.0)
+                pct = float(matched_rule.get("percent_price") or 0.0)
+                expected_price = round(base_p * (1.0 - (pct / 100.0)), 2)
+            else:
+                expected_price = round(float(matched_rule.get("fixed_price") or 0.0), 2)
+
+        if expected_price is None:
+            status = "not_in_pricelist"
+            price_diff = 0.0
+            price_diff_percent = 0.0
+            line_variance = 0.0
+            note = "Product not found in this price list template."
+        else:
+            price_diff = round(effective_unit_price - expected_price, 2)
+            price_diff_percent = round((price_diff / expected_price * 100.0), 1) if expected_price > 0 else 0.0
+            line_variance = round(price_diff * qty, 2)
+            if abs(price_diff) < 0.01:
+                status = "match"
+                note = "Price matches template rule."
+            elif price_diff > 0:
+                status = "overcharge"
+                note = f"Charged {price_diff:.2f} {currency_symbol} above template price."
+            else:
+                status = "undercharge"
+                note = f"Charged {abs(price_diff):.2f} {currency_symbol} below template price."
+
+        comparison_lines.append(
+            PriceComparisonLine(
+                id=ld["id"],
+                move_id=move_id,
+                invoice_number=inv_num,
+                invoice_date=inv_date or None,
+                invoice_state=inv_state,
+                partner_id=part_id,
+                partner_name=part_name,
+                product_id=p_id,
+                product_name=clean_p_name or raw_p_name,
+                product_code=p_code,
+                product_tmpl_id=tmpl_id,
+                quantity=qty,
+                invoiced_unit_price=invoiced_unit_price,
+                discount=discount,
+                effective_unit_price=effective_unit_price,
+                pricelist_unit_price=expected_price,
+                pricelist_rule_id=rule_id,
+                price_diff=price_diff,
+                price_diff_percent=price_diff_percent,
+                line_subtotal=line_subtotal,
+                line_variance=line_variance,
+                status=status,
+                note=note,
+            )
+        )
+
+    # 8. Summary Aggregation
+    total_lines = len(comparison_lines)
+    matched_lines = sum(1 for l in comparison_lines if l.status == "match")
+    overcharged_lines = sum(1 for l in comparison_lines if l.status == "overcharge")
+    undercharged_lines = sum(1 for l in comparison_lines if l.status == "undercharge")
+    not_in_pricelist_lines = sum(1 for l in comparison_lines if l.status == "not_in_pricelist")
+    discrepancy_lines = overcharged_lines + undercharged_lines
+    match_rate = round((matched_lines / total_lines * 100.0), 1) if total_lines > 0 else 100.0
+    total_invoiced_amt = round(sum(l.line_subtotal for l in comparison_lines), 2)
+    net_variance = round(sum(l.line_variance for l in comparison_lines), 2)
+    invoices_audited = len(set(l.move_id for l in comparison_lines))
+    invoices_with_disc = len(set(l.move_id for l in comparison_lines if l.status in ("overcharge", "undercharge")))
+
+    summary = PriceComparisonSummary(
+        total_lines=total_lines,
+        matched_lines=matched_lines,
+        discrepancy_lines=discrepancy_lines,
+        overcharged_lines=overcharged_lines,
+        undercharged_lines=undercharged_lines,
+        not_in_pricelist_lines=not_in_pricelist_lines,
+        match_rate_percentage=match_rate,
+        total_invoiced_amount=total_invoiced_amt,
+        net_variance_amount=net_variance,
+        invoices_audited_count=invoices_audited,
+        invoices_with_discrepancies_count=invoices_with_disc,
+    )
+
+    if discrepancy_only:
+        comparison_lines = [l for l in comparison_lines if l.status != "match"]
+
+    return PriceComparisonResponse(
+        pricelist_id=pl["id"],
+        pricelist_name=pl["name"],
+        currency_symbol=currency_symbol,
+        partner_id=resolved_partner_id,
+        partner_name=resolved_partner_name,
+        date_filter=date_filter,
+        summary=summary,
+        lines=comparison_lines,
+    )
+
+
+@router.get("/{pricelist_id}/compare-invoices", response_model=PriceComparisonResponse, summary="Compare Invoiced Prices with Price List Template")
+def compare_pricelist_invoices(
+    pricelist_id: int = Path(..., description="Odoo product.pricelist ID"),
+    partner_id: Optional[int] = Query(None, description="Optional customer ID override"),
+    invoice_id: Optional[int] = Query(None, description="Optional specific invoice ID filter"),
+    limit: int = Query(50, ge=1, le=100, description="Max invoices to audit"),
+    state: Optional[str] = Query(None, description="Filter invoice state: 'posted' or 'draft'"),
+    discrepancy_only: bool = Query(False, description="Filter only lines with price discrepancies"),
+    date_filter: Optional[str] = Query("this_or_last_month", description="Filter invoices by date: 'this_or_last_month', 'this_month', 'last_month', 'all'"),
+):
+    """
+    Compare the prices actually billed on customer invoices against the rules
+    configured in this price list template. Flags discrepancies, overcharges,
+    undercharges, and items missing from the template.
+    """
+    try:
+        return _audit_invoices_against_pricelist(
+            pricelist_id=pricelist_id,
+            partner_id=partner_id,
+            invoice_id=invoice_id,
+            limit_invoices=limit,
+            state=state,
+            discrepancy_only=discrepancy_only,
+            date_filter=date_filter,
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error comparing invoice prices for pricelist {pricelist_id}: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to compare invoice prices: {str(e)}")
+
+
+@router.get("/compare/invoice/{invoice_id}", response_model=PriceComparisonResponse, summary="Compare Single Invoice with Customer Pricelist")
+def compare_single_invoice(
+    invoice_id: int = Path(..., description="Odoo account.move invoice ID"),
+    pricelist_id: Optional[int] = Query(None, description="Optional explicit pricelist ID override"),
+):
+    """
+    Compare line item prices of a single invoice against its customer's price list template.
+    """
+    try:
+        # If pricelist_id is not provided, look it up from the invoice's customer
+        target_pricelist_id = pricelist_id
+        if not target_pricelist_id:
+            inv_recs = odoo_client.search_read(
+                "account.move",
+                domain=[("id", "=", invoice_id)],
+                fields=["id", "partner_id"],
+                limit=1,
+            )
+            if not inv_recs:
+                raise HTTPException(status_code=404, detail=f"Invoice ID {invoice_id} not found.")
+
+            partner_raw = inv_recs[0].get("partner_id")
+            if not partner_raw or not isinstance(partner_raw, (list, tuple)):
+                raise HTTPException(status_code=400, detail="Invoice has no customer assigned.")
+
+            p_id = partner_raw[0]
+            partner_recs = odoo_client.search_read(
+                "res.partner",
+                domain=[("id", "=", p_id)],
+                fields=["id", "specific_property_product_pricelist", "property_product_pricelist"],
+                limit=1,
+            )
+            if partner_recs:
+                pl_field = partner_recs[0].get("specific_property_product_pricelist") or partner_recs[0].get("property_product_pricelist")
+                if pl_field and isinstance(pl_field, (list, tuple)):
+                    target_pricelist_id = pl_field[0]
+
+        if not target_pricelist_id:
+            # Fallback to default active pricelist
+            default_pl = odoo_client.search_read("product.pricelist", domain=[("active", "=", True)], fields=["id"], limit=1)
+            if default_pl:
+                target_pricelist_id = default_pl[0]["id"]
+            else:
+                raise HTTPException(status_code=404, detail="No price list found to compare against.")
+
+        return _audit_invoices_against_pricelist(
+            pricelist_id=target_pricelist_id,
+            invoice_id=invoice_id,
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error auditing invoice {invoice_id}: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to audit invoice prices: {str(e)}")
+
+
+@router.get("/compare/partner/{partner_id}", response_model=PriceComparisonResponse, summary="Compare Customer Invoices with Their Pricelist")
+def compare_partner_invoices(
+    partner_id: int = Path(..., description="Odoo res.partner customer ID"),
+    limit: int = Query(50, ge=1, le=100, description="Max invoices to audit"),
+    discrepancy_only: bool = Query(False, description="Filter only lines with price discrepancies"),
+    date_filter: Optional[str] = Query("this_or_last_month", description="Filter invoices by date: 'this_or_last_month', 'this_month', 'last_month', 'all'"),
+):
+    """
+    Compare all recent invoices for a customer against their assigned price list template.
+    """
+    try:
+        partner_recs = odoo_client.search_read(
+            "res.partner",
+            domain=[("id", "=", partner_id)],
+            fields=["id", "name", "specific_property_product_pricelist", "property_product_pricelist"],
+            limit=1,
+        )
+        if not partner_recs:
+            raise HTTPException(status_code=404, detail=f"Customer ID {partner_id} not found.")
+
+        target_pricelist_id = None
+        pl_field = partner_recs[0].get("specific_property_product_pricelist") or partner_recs[0].get("property_product_pricelist")
+        if pl_field and isinstance(pl_field, (list, tuple)):
+            target_pricelist_id = pl_field[0]
+
+        if not target_pricelist_id:
+            clean_name = partner_recs[0]["name"].replace("(AED)", "").strip()
+            pl_match = odoo_client.search_read(
+                "product.pricelist",
+                domain=[("name", "ilike", clean_name)],
+                fields=["id"],
+                limit=1,
+            )
+            if pl_match:
+                target_pricelist_id = pl_match[0]["id"]
+
+        if not target_pricelist_id:
+            default_pl = odoo_client.search_read("product.pricelist", domain=[("active", "=", True)], fields=["id"], limit=1)
+            if default_pl:
+                target_pricelist_id = default_pl[0]["id"]
+            else:
+                raise HTTPException(status_code=404, detail="No price list found for customer.")
+
+        return _audit_invoices_against_pricelist(
+            pricelist_id=target_pricelist_id,
+            partner_id=partner_id,
+            limit_invoices=limit,
+            discrepancy_only=discrepancy_only,
+            date_filter=date_filter,
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error auditing partner {partner_id} invoices: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to audit customer invoice prices: {str(e)}")
+

@@ -151,6 +151,7 @@ class TestOdooAPI(unittest.TestCase):
             custom_note="Please clear this week.",
             recipient_email_override="ap@hotelajman.com",
             force_send=True,
+            bypass_skip=False,
         )
 
     def test_email_tracker_service_send_customized_statement(self):
@@ -666,6 +667,407 @@ class TestOdooAPI(unittest.TestCase):
             self.assertEqual(resp_del.status_code, 200)
             self.assertTrue(resp_del.json()["success"])
             mock_client.unlink.assert_called()
+
+    def test_pricelist_price_comparison(self):
+        with patch("app.routers.pricelists.odoo_client") as mock_client:
+            def mock_search_read(model, domain=None, fields=None, **kwargs):
+                if model == "product.pricelist":
+                    return [{"id": 1, "name": "Test Pricelist (AED)", "currency_id": [128, "AED"]}]
+                elif model == "product.pricelist.item":
+                    return [
+                        {
+                            "id": 10,
+                            "applied_on": "1_product",
+                            "product_tmpl_id": [100, "[CGR] CO2 Refill"],
+                            "product_id": False,
+                            "categ_id": False,
+                            "min_quantity": 0.0,
+                            "compute_price": "fixed",
+                            "fixed_price": 65.0,
+                            "percent_price": 0.0,
+                            "date_start": False,
+                            "date_end": False,
+                        }
+                    ]
+                elif model == "res.partner":
+                    return [
+                        {
+                            "id": 50,
+                            "name": "Test Hotel LLC",
+                            "specific_property_product_pricelist": [1, "Test Pricelist (AED)"],
+                            "property_product_pricelist": [1, "Test Pricelist (AED)"],
+                        }
+                    ]
+                elif model == "account.move":
+                    return [
+                        {
+                            "id": 1001,
+                            "name": "INV/2026/001",
+                            "invoice_date": "2026-10-01",
+                            "state": "posted",
+                            "partner_id": [50, "Test Hotel LLC"],
+                            "invoice_line_ids": [501, 502],
+                        }
+                    ]
+                elif model == "account.move.line":
+                    return [
+                        {
+                            "id": 501,
+                            "move_id": [1001, "INV/2026/001"],
+                            "product_id": [201, "[CGR] CO2 Refill"],
+                            "quantity": 2.0,
+                            "price_unit": 65.0,
+                            "discount": 0.0,
+                            "price_subtotal": 130.0,
+                            "name": "CO2 Refill",
+                        },
+                        {
+                            "id": 502,
+                            "move_id": [1001, "INV/2026/001"],
+                            "product_id": [202, "[OTHER] Other Product"],
+                            "quantity": 1.0,
+                            "price_unit": 100.0,
+                            "discount": 0.0,
+                            "price_subtotal": 100.0,
+                            "name": "Other Product",
+                        },
+                    ]
+                elif model == "product.product":
+                    return [
+                        {
+                            "id": 201,
+                            "name": "CO2 Refill",
+                            "default_code": "CGR",
+                            "product_tmpl_id": [100, "CO2 Refill"],
+                            "categ_id": [1, "All"],
+                            "list_price": 65.0,
+                        },
+                        {
+                            "id": 202,
+                            "name": "Other Product",
+                            "default_code": "OTHER",
+                            "product_tmpl_id": [101, "Other"],
+                            "categ_id": [1, "All"],
+                            "list_price": 100.0,
+                        },
+                    ]
+                return []
+
+            mock_client.search_read.side_effect = mock_search_read
+
+            # Test GET /api/v1/pricelists/1/compare-invoices
+            resp = self.client.get("/api/v1/pricelists/1/compare-invoices")
+            self.assertEqual(resp.status_code, 200)
+            data = resp.json()
+            self.assertEqual(data["pricelist_id"], 1)
+            self.assertEqual(data["pricelist_name"], "Test Pricelist (AED)")
+            self.assertEqual(data["date_filter"], "this_or_last_month")
+            self.assertEqual(data["summary"]["total_lines"], 2)
+            self.assertEqual(data["summary"]["matched_lines"], 1)
+            self.assertEqual(data["summary"]["not_in_pricelist_lines"], 1)
+            self.assertEqual(data["summary"]["match_rate_percentage"], 50.0)
+
+            # Check individual lines
+            line_match = [l for l in data["lines"] if l["id"] == 501][0]
+            self.assertEqual(line_match["status"], "match")
+            self.assertEqual(line_match["pricelist_unit_price"], 65.0)
+            self.assertEqual(line_match["invoiced_unit_price"], 65.0)
+            self.assertEqual(line_match["price_diff"], 0.0)
+
+            line_other = [l for l in data["lines"] if l["id"] == 502][0]
+            self.assertEqual(line_other["status"], "not_in_pricelist")
+
+            # Test GET /api/v1/pricelists/compare/invoice/1001
+            resp_inv = self.client.get("/api/v1/pricelists/compare/invoice/1001")
+            self.assertEqual(resp_inv.status_code, 200)
+            inv_data = resp_inv.json()
+            self.assertEqual(inv_data["summary"]["total_lines"], 2)
+
+            # Test GET /api/v1/pricelists/compare/partner/50
+            resp_part = self.client.get("/api/v1/pricelists/compare/partner/50")
+            self.assertEqual(resp_part.status_code, 200)
+            part_data = resp_part.json()
+            self.assertEqual(part_data["summary"]["total_lines"], 2)
+
+    def test_companies_overview_and_apply_invoice_price(self):
+        from unittest.mock import patch
+        with patch("app.routers.pricelists.odoo_client") as mock_client:
+            def mock_search_read(model, domain=None, fields=None, **kwargs):
+                if model == "res.partner":
+                    return [
+                        {
+                            "id": 101,
+                            "name": "Hotel Alpha LLC",
+                            "is_company": True,
+                            "email": "info@hotelalpha.com",
+                            "phone": "+971501111111",
+                            "mobile": False,
+                            "street": "Beach Road",
+                            "street2": False,
+                            "city": "Dubai",
+                            "zip": False,
+                            "state_id": False,
+                            "country_id": [2, "United Arab Emirates"],
+                            "specific_property_product_pricelist": [1, "Hotel Alpha (AED)"],
+                            "property_product_pricelist": False,
+                        },
+                        {
+                            "id": 102,
+                            "name": "Beta Resort LLC",
+                            "is_company": True,
+                            "email": False,
+                            "phone": False,
+                            "mobile": False,
+                            "street": False,
+                            "street2": False,
+                            "city": "Ajman",
+                            "zip": False,
+                            "state_id": False,
+                            "country_id": False,
+                            "specific_property_product_pricelist": False,
+                            "property_product_pricelist": False,
+                        },
+                    ]
+                elif model == "product.pricelist":
+                    return [
+                        {
+                            "id": 1,
+                            "name": "Hotel Alpha (AED)",
+                            "currency_id": [128, "AED"],
+                            "item_ids": [10],
+                        }
+                    ]
+                elif model == "account.move":
+                    return [
+                        {
+                            "id": 501,
+                            "partner_id": [101, "Hotel Alpha LLC"],
+                            "amount_total": 450.0,
+                            "invoice_date": "2026-10-05",
+                        }
+                    ]
+                elif model == "account.move.line":
+                    return [
+                        {
+                            "id": 901,
+                            "move_id": [501, "INV/2026/001"],
+                            "partner_id": [101, "Hotel Alpha LLC"],
+                            "product_id": [201, "CO2 Cylinder"],
+                            "price_unit": 90.0,
+                            "discount": 0.0,
+                        }
+                    ]
+                elif model == "product.pricelist.item":
+                    return [
+                        {
+                            "id": 10,
+                            "pricelist_id": [1, "Hotel Alpha (AED)"],
+                            "applied_on": "0_product_variant",
+                            "product_tmpl_id": False,
+                            "product_id": [201, "CO2 Cylinder"],
+                            "fixed_price": 75.0,  # Conflict: invoiced 90 vs template 75!
+                            "compute_price": "fixed",
+                        }
+                    ]
+                return []
+
+            mock_client.search_read.side_effect = mock_search_read
+            mock_client.write.return_value = True
+            mock_client.create.return_value = 11
+
+            # 1. GET /api/v1/pricelists/companies-overview (with refresh=True)
+            resp = self.client.get("/api/v1/pricelists/companies-overview?refresh=true")
+            self.assertEqual(resp.status_code, 200)
+            data = resp.json()
+            self.assertEqual(data["total_companies"], 2)
+            self.assertEqual(data["companies_with_pricelist"], 1)
+            self.assertEqual(data["companies_without_pricelist"], 1)
+            self.assertEqual(data["companies_with_deliveries_this_month"], 1)
+            self.assertEqual(data["companies_with_conflicts_this_month"], 1)
+
+            # Check company with conflict
+            c1 = [c for c in data["companies"] if c["partner_id"] == 101][0]
+            self.assertTrue(c1["has_price_conflict_this_month"])
+            self.assertTrue(c1["has_delivery_this_month"])
+            self.assertEqual(c1["conflict_count"], 1)
+
+            # Check company without pricelist
+            c2 = [c for c in data["companies"] if c["partner_id"] == 102][0]
+            self.assertFalse(c2["has_pricelist"])
+            self.assertFalse(c2["has_delivery_this_month"])
+
+            # 2. POST /api/v1/pricelists/apply-invoice-price
+            update_resp = self.client.post("/api/v1/pricelists/apply-invoice-price", json={
+                "pricelist_id": 1,
+                "partner_id": 101,
+                "product_id": 201,
+                "rule_id": 10,
+                "new_price": 90.0,
+            })
+            self.assertEqual(update_resp.status_code, 200)
+            mock_client.write.assert_called_once()
+
+    def test_unmapped_payments_endpoints(self):
+        with patch("app.routers.unmapped_payments.odoo_client") as mock_client:
+            def mock_search_read(model, domain=None, fields=None, **kwargs):
+                if model == "account.move.line":
+                    # Check if searching for credit (payments) or debit (invoices)
+                    is_credit_search = any(term[0] == "credit" for term in (domain or []) if isinstance(term, tuple))
+                    if is_credit_search:
+                        return [
+                            {
+                                "id": 501,
+                                "name": "Bank Transfer",
+                                "payment_id": [10, "PBNK1/2026/00100"],
+                                "move_id": [100, "PBNK1/2026/00100"],
+                                "partner_id": [201, "Test Customer Hotel"],
+                                "credit": 500.0,
+                                "amount_residual": -200.0,
+                                "date": "2026-10-15",
+                                "parent_state": "posted",
+                                "ref": "REF-501",
+                                "journal_id": [6, "Bank Baroda"],
+                                "currency_id": [128, "AED"],
+                            }
+                        ]
+                    else:
+                        # Open invoice debit lines
+                        return [
+                            {
+                                "id": 601,
+                                "move_id": [200, "16500"],
+                                "partner_id": [201, "Test Customer Hotel"],
+                                "name": "16500",
+                                "date": "2026-10-10",
+                                "debit": 200.0,
+                                "amount_residual": 200.0,
+                                "ref": False,
+                            }
+                        ]
+                elif model == "res.partner":
+                    return [{"id": 201, "name": "Test Customer Hotel", "email": "finance@testhotel.com", "city": "Dubai"}]
+                elif model == "account.move":
+                    return [
+                        {
+                            "id": 200,
+                            "name": "16500",
+                            "invoice_date": "2026-10-10",
+                            "amount_total": 200.0,
+                            "amount_residual": 200.0,
+                            "payment_state": "not_paid",
+                        }
+                    ]
+                return []
+
+            mock_client.search_read.side_effect = mock_search_read
+            mock_client.execute_kw.return_value = True
+
+            # 1. GET /api/v1/payments/unmapped
+            resp = self.client.get("/api/v1/payments/unmapped")
+            self.assertEqual(resp.status_code, 200)
+            data = resp.json()
+            self.assertEqual(data["summary"]["total_unmapped_count"], 1)
+            self.assertEqual(data["summary"]["total_unmapped_amount"], 200.0)
+            self.assertEqual(data["summary"]["total_received_amount"], 500.0)
+            self.assertEqual(data["summary"]["payments_with_open_invoices_count"], 1)
+
+            payment = data["payments"][0]
+            self.assertEqual(payment["id"], 501)
+            self.assertEqual(payment["partner_name"], "Test Customer Hotel")
+            self.assertEqual(payment["unmapped_amount"], 200.0)
+            self.assertEqual(payment["allocated_amount"], 300.0)
+            self.assertTrue(payment["has_candidate_invoices"])
+            self.assertEqual(len(payment["candidate_invoices"]), 1)
+            self.assertEqual(payment["candidate_invoices"][0]["name"], "16500")
+
+            # 2. POST /api/v1/payments/reconcile
+            def mock_reconcile_search(model, domain=None, fields=None, **kwargs):
+                if model == "account.move.line":
+                    dom_dict = dict((term[0], term[2]) for term in (domain or []) if isinstance(term, tuple))
+                    if "id" in dom_dict:
+                        target_id = dom_dict["id"]
+                        if target_id == 501 or target_id == [501]:
+                            return [{"id": 501, "credit": 500.0, "amount_residual": 0.0, "reconciled": True, "move_id": [100, "PBNK"]}]
+                        elif target_id == [601] or target_id == 601:
+                            return [{"id": 601, "debit": 200.0, "amount_residual": 0.0, "reconciled": True, "move_id": [200, "16500"]}]
+                return [{"id": 501, "amount_residual": 0.0, "reconciled": True}]
+
+            mock_client.search_read.side_effect = mock_reconcile_search
+            reconcile_resp = self.client.post("/api/v1/payments/reconcile", json={
+                "payment_move_line_id": 501,
+                "invoice_move_line_ids": [601]
+            })
+            self.assertEqual(reconcile_resp.status_code, 200)
+            rec_data = reconcile_resp.json()
+            self.assertTrue(rec_data["success"])
+            self.assertEqual(rec_data["reconciled_pairs_count"], 1)
+            self.assertEqual(rec_data["remaining_unmapped_amount"], 0.0)
+            mock_client.execute_kw.assert_called_with("account.move.line", "reconcile", [[501, 601]])
+
+            # 3. DELETE /api/v1/payments/draft-entry/{move_id}
+            mock_client.search_read.side_effect = None
+            mock_client.search_read.return_value = [
+                {"id": 8350, "name": "Draft Entry PBNK", "state": "draft"}
+            ]
+            mock_client.execute_kw.return_value = True
+
+            del_resp = self.client.delete("/api/v1/payments/draft-entry/8350")
+            self.assertEqual(del_resp.status_code, 200)
+            del_data = del_resp.json()
+            self.assertTrue(del_data["success"])
+            self.assertIn("Draft entry #8350", del_data["message"])
+
+    def test_skipped_accounts_endpoints(self):
+        resp = self.client.get("/api/v1/emails/skipped-accounts")
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertIsInstance(data, list)
+        chelsea = [a for a in data if "chelsea" in a["name"].lower()]
+        self.assertTrue(len(chelsea) > 0, "Chelsea Plaza Hotel should be in skipped accounts")
+
+    @patch("app.odoo.email_tracker.email_tracker_service.odoo")
+    def test_send_blocked_when_account_skipped(self, mock_odoo):
+        mock_odoo.search_read.return_value = [{
+            "id": 24,
+            "name": "Chelsea Plaza Hotel",
+            "partner_id": [217, "Chelsea Plaza Hotel"],
+            "email": "ar@chelseaplazahoteldubai.com",
+            "outstanding_amount": 1349.25,
+            "overdue_amount": 1349.25,
+            "followup_email": False,
+        }]
+
+        # Without bypass_skip, should raise 400
+        resp = self.client.post("/api/v1/emails/send-customized-statement", json={
+            "outstanding_id": 24,
+            "reminder_level": "credit_exceeded",
+        })
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn("configured to skip SOA", resp.json()["detail"])
+
+        # With bypass_skip, should call mail.template
+        mock_odoo.search_read.side_effect = [
+            [{
+                "id": 24,
+                "name": "Chelsea Plaza Hotel",
+                "partner_id": [217, "Chelsea Plaza Hotel"],
+                "email": "ar@chelseaplazahoteldubai.com",
+                "outstanding_amount": 1349.25,
+                "overdue_amount": 1349.25,
+                "followup_email": False,
+            }],
+            [{"id": 28}],  # template check
+            [{"id": 217, "email": "ar@chelseaplazahoteldubai.com"}],  # partner email check
+        ]
+        mock_odoo.execute_kw.return_value = 9999
+        resp2 = self.client.post("/api/v1/emails/send-customized-statement", json={
+            "outstanding_id": 24,
+            "reminder_level": "credit_exceeded",
+            "bypass_skip": True,
+        })
+        self.assertEqual(resp2.status_code, 200)
+        self.assertEqual(resp2.json()["mail_id"], 9999)
+
 
 
 if __name__ == "__main__":

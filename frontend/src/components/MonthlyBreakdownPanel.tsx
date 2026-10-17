@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useMemo } from "react";
-import { CalendarRange, CheckSquare, Search, Building2, Calendar } from "lucide-react";
+import { CalendarRange, CheckSquare, Search, Building2, Calendar, Receipt, CheckCircle2 } from "lucide-react";
 import { CustomerAuditItem, CustomerDetailResponse } from "@/types/odoo";
 import { fetchMonthlyPending } from "@/lib/api";
 import { formatAmount } from "@/lib/format";
@@ -202,8 +202,28 @@ export function MonthlyBreakdownPanel({
               </div>
 
               <div className="flex items-center gap-6 flex-wrap">
-                <div>
-                  <div className="text-[12px] text-slate-500">Total pending</div>
+                {detail.payments && detail.payments.length > 0 && typeof detail.total_payments === "number" && (
+                  <div>
+                    <div className="text-[12px] text-slate-500">Invoiced dues</div>
+                    <div className="text-[20px] font-semibold tracking-tight text-slate-900 tabular">
+                      <span className="text-[11px] font-medium text-slate-400 mr-1">AED</span>
+                      {formatAmount(detail.invoiced_pending ?? detail.outstanding_amount ?? 0)}
+                    </div>
+                  </div>
+                )}
+                {detail.payments && detail.payments.length > 0 && typeof detail.total_payments === "number" && (
+                  <div className="border-l border-slate-200 pl-6">
+                    <div className="text-[12px] text-emerald-700 font-medium">Payments made</div>
+                    <div className="text-[20px] font-semibold tracking-tight text-emerald-700 tabular">
+                      <span className="text-[11px] font-medium text-emerald-500 mr-1">-AED</span>
+                      {formatAmount(detail.total_payments)}
+                    </div>
+                  </div>
+                )}
+                <div className={detail.payments && detail.payments.length > 0 ? "border-l border-slate-200 pl-6" : ""}>
+                  <div className="text-[12px] text-slate-500">
+                    {detail.payments && detail.payments.length > 0 ? "Net outstanding" : "Total pending"}
+                  </div>
                   <div className="text-[20px] font-semibold tracking-tight text-slate-900 tabular">
                     <span className="text-[11px] font-medium text-slate-400 mr-1">AED</span>
                     {formatAmount(detail.outstanding_amount ?? detail.total_outstanding ?? 0)}
@@ -227,7 +247,7 @@ export function MonthlyBreakdownPanel({
               </div>
             </div>
 
-            {/* Month bars */}
+            {/* Month bars (Invoices only) */}
             <div className="bg-white rounded-xl ring-1 ring-slate-200/80 shadow-[0_1px_2px_rgb(15_23_42/0.04)] overflow-hidden">
               <div className="px-5 py-3 border-b border-slate-100 flex items-center justify-between gap-3">
                 <h3 className="flex items-center gap-2 text-[14px] font-semibold tracking-tight text-slate-900">
@@ -245,55 +265,131 @@ export function MonthlyBreakdownPanel({
                 </div>
               </div>
 
-              <div className="overflow-x-auto">
-                <table className="min-w-full text-[13px]">
-                  <thead className="text-[12px] text-slate-500 border-b border-slate-100 bg-slate-50/60">
-                    <tr>
-                      <th className="py-2.5 pl-5 pr-3 text-left font-medium">Month</th>
-                      <th className="py-2.5 px-3 text-left font-medium w-[34%]">Share of debt</th>
-                      <th className="py-2.5 px-3 text-right font-medium">Pending (AED)</th>
-                      <th className="py-2.5 px-3 text-right font-medium">Overdue (AED)</th>
-                      <th className="py-2.5 px-3 text-right font-medium">Invoiced (AED)</th>
-                      <th className="py-2.5 pl-3 pr-5 text-right font-medium">Unpaid</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {detail.monthly_breakdown.map((m) => {
-                      const pending = m.total_pending || 0;
-                      const overdue = m.overdue_pending || 0;
-                      const width = (pending / maxMonthPending) * 100;
-                      const overdueWidth = pending > 0 ? (Math.min(overdue, pending) / pending) * 100 : 0;
-                      return (
-                        <tr key={m.month_key} className="hover:bg-slate-50/70 transition-colors">
-                          <td className="py-2.5 pl-5 pr-3 font-medium text-slate-900 whitespace-nowrap">{m.month_label}</td>
-                          <td className="py-2.5 px-3">
-                            <div className="flex items-center gap-2.5">
-                              <div className="flex-1 h-2 rounded-full bg-slate-100 overflow-hidden">
-                                <div className="h-full flex rounded-full overflow-hidden" style={{ width: `${width}%` }}>
-                                  <div className="h-full bg-rose-500" style={{ width: `${overdueWidth}%` }} />
-                                  <div className="h-full bg-teal-600 flex-1" />
+              {detail.monthly_breakdown.length === 0 ? (
+                <div className="px-5 py-10 text-center text-[13px] text-slate-500">
+                  No open invoiced dues across months.
+                  {detail.payments && detail.payments.length > 0 && " Customer has payment credits on file shown below."}
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="min-w-full text-[13px]">
+                    <thead className="text-[12px] text-slate-500 border-b border-slate-100 bg-slate-50/60">
+                      <tr>
+                        <th className="py-2.5 pl-5 pr-3 text-left font-medium">Month</th>
+                        <th className="py-2.5 px-3 text-left font-medium w-[34%]">Share of debt</th>
+                        <th className="py-2.5 px-3 text-right font-medium">Pending (AED)</th>
+                        <th className="py-2.5 px-3 text-right font-medium">Overdue (AED)</th>
+                        <th className="py-2.5 px-3 text-right font-medium">Invoiced (AED)</th>
+                        <th className="py-2.5 pl-3 pr-5 text-right font-medium">Unpaid</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {detail.monthly_breakdown.map((m) => {
+                        const pending = m.total_pending || 0;
+                        const overdue = m.overdue_pending || 0;
+                        const width = (pending / maxMonthPending) * 100;
+                        const overdueWidth = pending > 0 ? (Math.min(overdue, pending) / pending) * 100 : 0;
+                        return (
+                          <tr key={m.month_key} className="hover:bg-slate-50/70 transition-colors">
+                            <td className="py-2.5 pl-5 pr-3 font-medium text-slate-900 whitespace-nowrap">{m.month_label}</td>
+                            <td className="py-2.5 px-3">
+                              <div className="flex items-center gap-2.5">
+                                <div className="flex-1 h-2 rounded-full bg-slate-100 overflow-hidden">
+                                  <div className="h-full flex rounded-full overflow-hidden" style={{ width: `${width}%` }}>
+                                    <div className="h-full bg-rose-500" style={{ width: `${overdueWidth}%` }} />
+                                    <div className="h-full bg-teal-600 flex-1" />
+                                  </div>
                                 </div>
+                                <span className="w-10 text-right text-[12px] text-slate-500 tabular">{m.percentage_of_total}%</span>
                               </div>
-                              <span className="w-10 text-right text-[12px] text-slate-500 tabular">{m.percentage_of_total}%</span>
-                            </div>
-                          </td>
-                          <td className="py-2.5 px-3 text-right font-medium text-slate-900 tabular">{formatAmount(pending)}</td>
-                          <td className="py-2.5 px-3 text-right tabular">
-                            {overdue > 0 ? (
-                              <span className="font-medium text-rose-700">{formatAmount(overdue)}</span>
-                            ) : (
-                              <span className="text-slate-400">—</span>
-                            )}
-                          </td>
-                          <td className="py-2.5 px-3 text-right text-slate-500 tabular">{formatAmount(m.original_invoiced)}</td>
-                          <td className="py-2.5 pl-3 pr-5 text-right text-slate-600 tabular">{m.unpaid_invoices_count || 0}</td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-medium text-slate-900 tabular">{formatAmount(pending)}</td>
+                            <td className="py-2.5 px-3 text-right tabular">
+                              {overdue > 0 ? (
+                                <span className="font-medium text-rose-700">{formatAmount(overdue)}</span>
+                              ) : (
+                                <span className="text-slate-400">—</span>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-3 text-right text-slate-500 tabular">{formatAmount(m.original_invoiced)}</td>
+                            <td className="py-2.5 pl-3 pr-5 text-right text-slate-600 tabular">{m.unpaid_invoices_count || 0}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
+
+            {/* Payments & Credits Made by User (Statement Part) */}
+            {detail.payments && detail.payments.length > 0 && (
+              <div className="bg-white rounded-xl ring-1 ring-slate-200/80 shadow-[0_1px_2px_rgb(15_23_42/0.04)] overflow-hidden">
+                <div className="px-5 py-3 border-b border-slate-100 flex items-center justify-between gap-3 bg-emerald-50/40">
+                  <div className="flex items-center gap-2">
+                    <Receipt className="w-4 h-4 text-emerald-700" />
+                    <h3 className="text-[14px] font-semibold tracking-tight text-slate-900">
+                      Payments & Credits Received (Statement)
+                    </h3>
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-100 text-emerald-800 tabular">
+                      {detail.payments.length} {detail.payments.length === 1 ? "payment" : "payments"}
+                    </span>
+                  </div>
+                  <span className="text-[12px] text-slate-500">
+                    Tracked separately from monthly billing
+                  </span>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="min-w-full text-[13px]">
+                    <thead className="text-[12px] text-slate-500 border-b border-slate-100 bg-slate-50/60">
+                      <tr>
+                        <th className="py-2.5 pl-5 pr-3 text-left font-medium">Payment Reference</th>
+                        <th className="py-2.5 px-3 text-left font-medium">Date Recorded</th>
+                        <th className="py-2.5 px-3 text-left font-medium">Payment Method</th>
+                        <th className="py-2.5 px-3 text-right font-medium">Amount Paid (AED)</th>
+                        <th className="py-2.5 pl-3 pr-5 text-left font-medium">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {detail.payments.map((p) => (
+                        <tr key={p.id} className="hover:bg-slate-50/70 transition-colors">
+                          <td className="py-2.5 pl-5 pr-3 font-mono font-medium text-slate-900 text-[12.5px]">
+                            {p.payment_number}
+                          </td>
+                          <td className="py-2.5 px-3 text-slate-600 tabular">
+                            {p.payment_date || p.date || "—"}
+                          </td>
+                          <td className="py-2.5 px-3 text-slate-700">
+                            {p.method || "Bank Transfer"}
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-semibold text-emerald-700 tabular">
+                            -AED {formatAmount(p.amount)}
+                          </td>
+                          <td className="py-2.5 pl-3 pr-5">
+                            <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[11.5px] font-medium bg-emerald-50 text-emerald-800 ring-1 ring-inset ring-emerald-600/20">
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                              Payment Applied
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                    <tfoot className="border-t border-slate-200 bg-slate-50/80 font-medium">
+                      <tr>
+                        <td colSpan={3} className="py-2.5 pl-5 pr-3 text-slate-700 font-semibold">
+                          Total Payments & Credits Applied
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-bold text-emerald-800 tabular">
+                          -AED {formatAmount(detail.total_payments ?? 0)}
+                        </td>
+                        <td className="py-2.5 pl-3 pr-5"></td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </section>

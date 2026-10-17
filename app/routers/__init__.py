@@ -4,6 +4,7 @@ from .soa import router as soa_router
 from .email_tracker import router as email_tracker_router
 from .companies import router as companies_router
 from .pricelists import router as pricelists_router
+from .unmapped_payments import router as unmapped_payments_router
 
 __all__ = [
     "health_router",
@@ -12,4 +13,5 @@ __all__ = [
     "email_tracker_router",
     "companies_router",
     "pricelists_router",
+    "unmapped_payments_router",
 ]

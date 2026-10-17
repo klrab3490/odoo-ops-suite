@@ -9,6 +9,7 @@ import { InvoicesModal } from "@/components/InvoicesModal";
 import { EmailPreviewModal } from "@/components/EmailPreviewModal";
 import { CompanyView } from "@/components/CompanyView";
 import { PriceListsView } from "@/components/PriceListsView";
+import { UnmappedPaymentsView } from "@/components/UnmappedPaymentsView";
 import { Toast, ToastMessage, ToastType } from "@/components/Toast";
 import { AuditResponse, CustomerAuditItem, ReminderLevel } from "@/types/odoo";
 import { REMINDER_TEMPLATES } from "@/lib/templates";
@@ -24,6 +25,7 @@ import {
   ShieldCheck,
   Building2,
   Tag,
+  CreditCard,
   MessageSquareQuote,
   Mail,
   CheckCircle2,
@@ -58,7 +60,9 @@ export default function DashboardPage() {
   const [isLoading, setIsLoading] = useState(true);
 
   // Active Main Tab
-  const [activeTab, setActiveTab] = useState<"dispatcher" | "monthly" | "audit" | "company" | "pricelists">("dispatcher");
+  const [activeTab, setActiveTab] = useState<
+    "dispatcher" | "monthly" | "audit" | "company" | "pricelists" | "unmapped_payments"
+  >("dispatcher");
 
   // Template and Customization
   const [selectedTemplate, setSelectedTemplate] = useState<ReminderLevel>("standard");
@@ -155,6 +159,7 @@ export default function DashboardPage() {
     addUnique(auditData.failed_customers || []);
     addUnique(auditData.not_sent_customers || []);
     addUnique(auditData.current_customers || []);
+    addUnique(auditData.skipped_customers || []);
 
     return list.sort((a, b) => {
       // Prioritize unsent customers (> 30 days) with email to top
@@ -318,8 +323,9 @@ export default function DashboardPage() {
     { id: "dispatcher" as const, label: "Dispatch", Icon: Send, badge: allCustomers.length },
     { id: "monthly" as const, label: "Monthly breakdown", Icon: CalendarRange },
     { id: "audit" as const, label: "Delivery audit", Icon: ShieldCheck, dot: auditData?.all_emails_sent ? "bg-emerald-500" : "bg-amber-500" },
-    { id: "company" as const, label: "Company data", Icon: Building2 },
+    { id: "unmapped_payments" as const, label: "Unmapped payments", Icon: CreditCard },
     { id: "pricelists" as const, label: "Price lists", Icon: Tag },
+    { id: "company" as const, label: "Company data", Icon: Building2 },
   ];
 
   const showDispatchBar = activeTab === "dispatcher" && (selectedIds.size > 0 || isSending);
@@ -345,6 +351,8 @@ export default function DashboardPage() {
                 ? "Company profile & details"
                 : activeTab === "pricelists"
                 ? "Price lists & product rates"
+                : activeTab === "unmapped_payments"
+                ? "Unmapped customer receipts"
                 : "Statements of account"}
             </h1>
             <p className="mt-1 text-[13.5px] text-slate-500">
@@ -352,6 +360,8 @@ export default function DashboardPage() {
                 ? "View and edit your company information, TRN, contact, and legal address directly in Odoo"
                 : activeTab === "pricelists"
                 ? "View, edit, and add custom customer price lists and product rates directly in Odoo"
+                : activeTab === "unmapped_payments"
+                ? "Payments received from customers that haven't been allocated to open invoices yet"
                 : auditData?.period_label ? (
                 <>
                   Statement cycle: <span className="text-slate-700 font-medium">{auditData.period_label}</span>
@@ -973,10 +983,10 @@ export default function DashboardPage() {
           </div>
         )}
 
-        {/* TAB 4: COMPANY PROFILE */}
-        {activeTab === "company" && (
+        {/* TAB 4: UNMAPPED PAYMENTS */}
+        {activeTab === "unmapped_payments" && (
           <div className="animate-fade-up">
-            <CompanyView onToast={addToast} />
+            <UnmappedPaymentsView onToast={addToast} />
           </div>
         )}
 
@@ -984,6 +994,13 @@ export default function DashboardPage() {
         {activeTab === "pricelists" && (
           <div className="animate-fade-up">
             <PriceListsView onToast={addToast} />
+          </div>
+        )}
+
+        {/* TAB 6: COMPANY PROFILE */}
+        {activeTab === "company" && (
+          <div className="animate-fade-up">
+            <CompanyView onToast={addToast} />
           </div>
         )}
       </main>
@@ -1102,8 +1119,13 @@ export default function DashboardPage() {
 
       <InvoicesModal
         outstandingId={invoicesCustomerId}
+        partnerId={allCustomers.find((c) => c.outstanding_id === invoicesCustomerId)?.partner_id}
         onClose={() => setInvoicesCustomerId(null)}
         onError={(msg) => addToast(msg, "error")}
+        onOpenPricelist={() => {
+          setInvoicesCustomerId(null);
+          setActiveTab("pricelists");
+        }}
       />
 
       <EmailPreviewModal

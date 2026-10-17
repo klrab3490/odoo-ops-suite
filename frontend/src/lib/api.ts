@@ -59,6 +59,7 @@ export interface SendCustomizedStatementPayload {
   custom_note?: string | null;
   recipient_email_override?: string | null;
   force_send?: boolean;
+  bypass_skip?: boolean;
 }
 
 export async function sendCustomizedStatement(payload: SendCustomizedStatementPayload) {
@@ -69,6 +70,22 @@ export async function sendCustomizedStatement(payload: SendCustomizedStatementPa
     body: JSON.stringify(payload),
   });
   return handleResponse<{ status: string; message: string; mail_id?: number }>(res);
+}
+
+export async function fetchSkippedAccounts() {
+  const url = `${API_BASE}/api/v1/emails/skipped-accounts`;
+  const res = await fetch(url, { cache: "no-store" });
+  return handleResponse<Array<{ outstanding_id: number; partner_id?: number; name: string; email?: string; reason?: string }>>(res);
+}
+
+export async function toggleSkipSOA(outstandingId: number, skip: boolean = true, reason?: string) {
+  const url = `${API_BASE}/api/v1/emails/skip-soa`;
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ outstanding_id: outstandingId, skip, reason }),
+  });
+  return handleResponse<{ outstanding_id: number; skip: boolean; status: string; message: string }>(res);
 }
 
 export async function flushOutgoingMailQueue() {
@@ -88,6 +105,7 @@ export async function registerOdooTemplates() {
   const res = await fetch(url, { method: "POST" });
   return handleResponse<{ status: string; message: string }>(res);
 }
+
 
 export interface OdooHealthDetail {
   status: "connected" | "disconnected";
@@ -129,7 +147,16 @@ import {
   PricelistPartnerUpdatePayload,
   CustomerOption,
   CurrencyOption,
+  PriceComparisonResponse,
+  CompanyPricingListResponse,
+  ApplyInvoicePricePayload,
+  BatchApplyInvoicePricePayload,
 } from "@/types/pricelist";
+import {
+  UnmappedPaymentsResponse,
+  ReconcilePaymentPayload,
+  ReconcilePaymentResponse,
+} from "@/types/payment";
 
 export async function fetchCompanies(): Promise<Company[]> {
   const url = `${API_BASE}/api/v1/companies`;
@@ -276,3 +303,126 @@ export async function linkCustomerToPricelist(
   });
   return handleResponse<PricelistPartnerInfo>(res);
 }
+
+export async function fetchPricelistInvoiceComparison(
+  pricelistId: number,
+  partnerId?: number,
+  limit: number = 50,
+  discrepancyOnly: boolean = false,
+  dateFilter: string = "this_or_last_month"
+): Promise<PriceComparisonResponse> {
+  const params = new URLSearchParams();
+  if (partnerId) params.append("partner_id", partnerId.toString());
+  if (limit) params.append("limit", limit.toString());
+  if (discrepancyOnly) params.append("discrepancy_only", "true");
+  if (dateFilter) params.append("date_filter", dateFilter);
+  const url = `${API_BASE}/api/v1/pricelists/${pricelistId}/compare-invoices${params.toString() ? `?${params.toString()}` : ""}`;
+  const res = await fetch(url, { cache: "no-store" });
+  return handleResponse<PriceComparisonResponse>(res);
+}
+
+export async function fetchInvoicePriceComparison(
+  invoiceId: number,
+  pricelistId?: number
+): Promise<PriceComparisonResponse> {
+  const params = new URLSearchParams();
+  if (pricelistId) params.append("pricelist_id", pricelistId.toString());
+  const url = `${API_BASE}/api/v1/pricelists/compare/invoice/${invoiceId}${params.toString() ? `?${params.toString()}` : ""}`;
+  const res = await fetch(url, { cache: "no-store" });
+  return handleResponse<PriceComparisonResponse>(res);
+}
+
+export async function fetchPartnerPriceComparison(
+  partnerId: number,
+  limit: number = 50,
+  discrepancyOnly: boolean = false,
+  dateFilter: string = "this_or_last_month"
+): Promise<PriceComparisonResponse> {
+  const params = new URLSearchParams();
+  if (limit) params.append("limit", limit.toString());
+  if (discrepancyOnly) params.append("discrepancy_only", "true");
+  if (dateFilter) params.append("date_filter", dateFilter);
+  const url = `${API_BASE}/api/v1/pricelists/compare/partner/${partnerId}${params.toString() ? `?${params.toString()}` : ""}`;
+  const res = await fetch(url, { cache: "no-store" });
+  return handleResponse<PriceComparisonResponse>(res);
+}
+
+export async function fetchCompaniesPricingOverview(
+  refresh: boolean = false
+): Promise<CompanyPricingListResponse> {
+  const params = refresh ? "?refresh=true" : "";
+  const url = `${API_BASE}/api/v1/pricelists/companies-overview${params}`;
+  const res = await fetch(url, { cache: "no-store" });
+  return handleResponse<CompanyPricingListResponse>(res);
+}
+
+export async function applyInvoicePriceToPricelist(
+  payload: ApplyInvoicePricePayload
+): Promise<PricelistItem> {
+  const url = `${API_BASE}/api/v1/pricelists/apply-invoice-price`;
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return handleResponse<PricelistItem>(res);
+}
+
+export async function batchApplyInvoicePricesToPricelist(
+  payload: BatchApplyInvoicePricePayload
+): Promise<{ success: boolean; applied_count: number; failed_count: number; errors: string[] }> {
+  const url = `${API_BASE}/api/v1/pricelists/batch-apply-invoice-price`;
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return handleResponse<{ success: boolean; applied_count: number; failed_count: number; errors: string[] }>(res);
+}
+
+export async function createPricelistForPartner(
+  partnerId: number,
+  currencyId: number = 128
+): Promise<PricelistDetail> {
+  const url = `${API_BASE}/api/v1/pricelists/create-for-partner/${partnerId}?currency_id=${currencyId}`;
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+  });
+  return handleResponse<PricelistDetail>(res);
+}
+
+// ─── Unmapped Payments API ───────────────────────────────────────────────────
+
+export async function fetchUnmappedPayments(
+  refresh: boolean = false
+): Promise<UnmappedPaymentsResponse> {
+  const params = refresh ? "?refresh=true" : "";
+  const url = `${API_BASE}/api/v1/payments/unmapped${params}`;
+  const res = await fetch(url, { cache: "no-store" });
+  return handleResponse<UnmappedPaymentsResponse>(res);
+}
+
+export async function reconcilePaymentToInvoices(
+  payload: ReconcilePaymentPayload
+): Promise<ReconcilePaymentResponse> {
+  const url = `${API_BASE}/api/v1/payments/reconcile`;
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return handleResponse<ReconcilePaymentResponse>(res);
+}
+
+export async function deleteDraftEntry(
+  moveId: number
+): Promise<{ success: boolean; action: string; message: string }> {
+  const url = `${API_BASE}/api/v1/payments/draft-entry/${moveId}`;
+  const res = await fetch(url, {
+    method: "DELETE",
+  });
+  return handleResponse<{ success: boolean; action: string; message: string }>(res);
+}
+
+

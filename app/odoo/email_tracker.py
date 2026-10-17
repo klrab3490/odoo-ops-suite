@@ -3,6 +3,7 @@ import re
 from datetime import date, datetime
 from typing import List, Optional, Dict, Any, Literal
 from app.odoo.client import OdooClient, odoo_client
+from app.services.skip_service import skip_service
 
 logger = logging.getLogger("odoo.email_tracker")
 
@@ -81,7 +82,8 @@ class EmailTrackerService:
             domain=[("outstanding_amount", ">=", min_balance)],
             fields=[
                 "id", "name", "partner_id", "email", "mobile",
-                "original_amount", "outstanding_amount", "due_amount", "overdue_amount", "outstanding_lines"
+                "original_amount", "outstanding_amount", "due_amount", "overdue_amount", "outstanding_lines",
+                "followup_email",
             ],
             order="outstanding_amount desc",
             limit=200,
@@ -185,11 +187,50 @@ class EmailTrackerService:
         failed_list: List[Dict[str, Any]] = []
         not_sent_list: List[Dict[str, Any]] = []
         current_list: List[Dict[str, Any]] = []
+        skipped_list: List[Dict[str, Any]] = []
 
         for r in recs:
             rid = r["id"]
             cust_msgs = msgs_by_res.get(rid, [])
             latest_ever = cust_msgs[0] if cust_msgs else None
+            partner_ref_id = r["partner_id"][0] if r.get("partner_id") else None
+            followup_email = r.get("followup_email")
+
+            original_amt = float(r.get("original_amount") or 0.0)
+            outstanding_amt = float(r.get("outstanding_amount") or 0.0)
+            overdue_amt = float(r.get("overdue_amount") or 0.0)
+            due_amt = float(r.get("due_amount") or 0.0)
+            inv_count = len(r.get("outstanding_lines") or [])
+
+            # Check if this account is configured to skip SOA
+            if skip_service.is_account_skipped(
+                outstanding_id=rid,
+                partner_id=partner_ref_id,
+                name=r.get("name"),
+                followup_email=followup_email,
+            ):
+                skipped_list.append({
+                    "outstanding_id": rid,
+                    "partner_id": partner_ref_id,
+                    "customer_name": r["name"],
+                    "email": r["email"] or None,
+                    "original_amount": round(original_amt, 2),
+                    "outstanding_balance": round(outstanding_amt, 2),
+                    "overdue_amount": round(overdue_amt, 2),
+                    "due_amount": round(due_amt, 2),
+                    "invoices_count": inv_count,
+                    "is_delivered": False,
+                    "status": "skipped",
+                    "is_skipped": True,
+                    "has_invoice_over_30_days": False,
+                    "oldest_invoice_date": None,
+                    "oldest_invoice_age_days": 0,
+                    "last_email_date": latest_ever["date"] if latest_ever else None,
+                    "last_message_date": latest_ever["date"] if latest_ever else None,
+                    "last_message_subject": latest_ever["subject"] if latest_ever else None,
+                    "reason": "SOA skipped for this account (Follow-up email disabled)",
+                })
+                continue
 
             # Filter messages belonging to the active statement period
             if period == "this_month":
@@ -202,11 +243,6 @@ class EmailTrackerService:
                 # Specific date YYYY-MM-DD or month YYYY-MM
                 period_msgs = [m for m in cust_msgs if (m.get("date") or "").startswith(period)]
 
-            original_amt = float(r.get("original_amount") or 0.0)
-            outstanding_amt = float(r.get("outstanding_amount") or 0.0)
-            overdue_amt = float(r.get("overdue_amount") or 0.0)
-            due_amt = float(r.get("due_amount") or 0.0)
-            inv_count = len(r.get("outstanding_lines") or [])
 
             # Calculate invoice age across open lines
             cust_line_ids = r.get("outstanding_lines") or []
@@ -363,17 +399,19 @@ class EmailTrackerService:
                 "failed_bounced_count": len(failed_list),
                 "not_sent_count": len(not_sent_list),
                 "current_within_terms_count": len(current_list),
+                "skipped_count": len(skipped_list),
                 "delivery_rate_percentage": round((len(delivered_list) / (len(delivered_list) + len(not_sent_list) + len(failed_list)) * 100), 1) if (len(delivered_list) + len(not_sent_list) + len(failed_list)) > 0 else 100.0,
             },
             "status_verdict": (
                 f"ALL SENT: Every customer with invoices > {min_invoice_age_days}d old was emailed for {period_desc}."
                 if all_sent
-                else f"CYCLE STATUS ({period_desc}): {len(delivered_list)} delivered, {len(not_sent_list)} unsent (>30d), {len(current_list)} within terms (<30d), {len(failed_list)} failed."
+                else f"CYCLE STATUS ({period_desc}): {len(delivered_list)} delivered, {len(not_sent_list)} unsent (>30d), {len(current_list)} within terms (<30d), {len(skipped_list)} skipped, {len(failed_list)} failed."
             ),
             "delivered_customers": delivered_list,
             "failed_customers": failed_list,
             "not_sent_customers": not_sent_list,
             "current_customers": current_list,
+            "skipped_customers": skipped_list,
         }
 
     def render_customized_html_body(
@@ -465,6 +503,7 @@ class EmailTrackerService:
         custom_note: Optional[str] = None,
         recipient_email_override: Optional[str] = None,
         force_send: bool = True,
+        bypass_skip: bool = False,
     ) -> Dict[str, Any]:
         """
         Send a customized Statement of Account email to a customer with an updated body
@@ -476,13 +515,26 @@ class EmailTrackerService:
         recs = self.odoo.search_read(
             "partner.outstanding",
             domain=[("id", "=", outstanding_id)],
-            fields=["id", "name", "partner_id", "email", "outstanding_amount", "overdue_amount"],
+            fields=["id", "name", "partner_id", "email", "outstanding_amount", "overdue_amount", "followup_email"],
             limit=1,
         )
         if not recs:
             raise ValueError(f"partner.outstanding ID {outstanding_id} not found.")
 
         rec = recs[0]
+        partner_ref_id = rec["partner_id"][0] if rec.get("partner_id") else None
+
+        # Guard: check if account is configured to skip SOA
+        if not bypass_skip and skip_service.is_account_skipped(
+            outstanding_id=outstanding_id,
+            partner_id=partner_ref_id,
+            name=rec.get("name"),
+            followup_email=rec.get("followup_email"),
+        ):
+            raise ValueError(
+                f"Account '{rec['name']}' (#{outstanding_id}) is configured to skip SOA. Email dispatch was prevented."
+            )
+
         recipient = recipient_email_override or rec.get("email")
         if not recipient:
             raise ValueError(f"No recipient email found for {rec['name']} (ID {outstanding_id}).")
@@ -659,7 +711,10 @@ class EmailTrackerService:
 
         rec = recs[0]
         line_ids = rec.get("outstanding_lines") or []
-        lines = []
+        invoices = []
+        payments = []
+        total_payments = 0.0
+        total_invoiced_pending = 0.0
 
         if line_ids:
             lines_data = self.odoo.search_read(
@@ -669,25 +724,55 @@ class EmailTrackerService:
                 order="due_date asc, id asc",
             )
             for ld in lines_data:
-                days_raw = ld.get("days") or 0
-                is_overdue = days_raw < 0
-                days_overdue = abs(days_raw) if is_overdue else 0
-                lines.append({
-                    "id": ld["id"],
-                    "invoice_number": ld.get("name") or f"INV#{ld['id']}",
-                    "invoice_date": ld.get("date") or "",
-                    "due_date": ld.get("due_date") or "",
-                    "invoice_amount": float(ld.get("invoice_amount") or 0.0),
-                    "outstanding_amount": float(ld.get("outstanding_amount") or 0.0),
-                    "is_overdue": is_overdue,
-                    "days_overdue": days_overdue,
-                })
+                inv_amt = float(ld.get("invoice_amount") or 0.0)
+                out_amt = float(ld.get("outstanding_amount") or 0.0)
+                name_str = str(ld.get("name") or "")
+
+                is_payment = (
+                    inv_amt < 0
+                    or out_amt < 0
+                    or name_str.startswith(("PBNK", "PCSH", "PAY", "BNK", "CSH"))
+                )
+
+                if is_payment:
+                    pay_amt = abs(out_amt if out_amt != 0 else inv_amt)
+                    total_payments += pay_amt
+                    method = (
+                        "Bank Transfer"
+                        if "PBNK" in name_str or "BNK" in name_str
+                        else ("Cash" if "PCSH" in name_str or "CSH" in name_str else "Payment")
+                    )
+                    payments.append({
+                        "id": ld["id"],
+                        "payment_number": name_str or f"PAY#{ld['id']}",
+                        "payment_date": ld.get("date") or ld.get("due_date") or "",
+                        "date": ld.get("date") or ld.get("due_date") or "",
+                        "amount": round(pay_amt, 2),
+                        "outstanding_amount": round(out_amt, 2),
+                        "days": ld.get("days") or 0,
+                        "method": method,
+                    })
+                else:
+                    days_raw = ld.get("days") or 0
+                    is_overdue = days_raw < 0
+                    days_overdue = abs(days_raw) if is_overdue else 0
+                    total_invoiced_pending += out_amt
+                    invoices.append({
+                        "id": ld["id"],
+                        "invoice_number": name_str or f"INV#{ld['id']}",
+                        "invoice_date": ld.get("date") or "",
+                        "due_date": ld.get("due_date") or "",
+                        "invoice_amount": inv_amt,
+                        "outstanding_amount": out_amt,
+                        "is_overdue": is_overdue,
+                        "days_overdue": days_overdue,
+                    })
 
         total_outstanding = float(rec.get("outstanding_amount") or 0.0)
 
-        # Monthly aggregation of pending dues
+        # Monthly aggregation of pending dues (invoices only; payments excluded from monthly buckets)
         monthly_map: Dict[str, Dict[str, Any]] = {}
-        for line in lines:
+        for line in invoices:
             raw_date = line.get("invoice_date") or line.get("due_date") or ""
             if raw_date and len(raw_date) >= 7:
                 month_key = raw_date[:7]
@@ -709,6 +794,7 @@ class EmailTrackerService:
                     "overdue_pending": 0.0,
                     "current_pending": 0.0,
                     "invoices_count": 0,
+                    "unpaid_invoices_count": 0,
                     "invoices": [],
                 }
 
@@ -720,16 +806,18 @@ class EmailTrackerService:
             else:
                 entry["current_pending"] += line["outstanding_amount"]
             entry["invoices_count"] += 1
+            entry["unpaid_invoices_count"] += 1
             entry["invoices"].append(line)
 
         monthly_breakdown = sorted(monthly_map.values(), key=lambda x: x["month_key"], reverse=True)
+        base_calc_total = total_invoiced_pending if total_invoiced_pending > 0 else (total_outstanding if total_outstanding > 0 else 1.0)
         for m in monthly_breakdown:
             m["total_pending"] = round(m["total_pending"], 2)
             m["total_invoiced"] = round(m["total_invoiced"], 2)
             m["overdue_pending"] = round(m["overdue_pending"], 2)
             m["current_pending"] = round(m["current_pending"], 2)
             m["percentage_of_total"] = (
-                round((m["total_pending"] / total_outstanding * 100), 1) if total_outstanding > 0 else 0.0
+                round((m["total_pending"] / base_calc_total * 100), 1) if base_calc_total > 0 else 0.0
             )
 
         return {
@@ -738,9 +826,14 @@ class EmailTrackerService:
             "email": rec.get("email"),
             "original_amount": float(rec.get("original_amount") or 0.0),
             "outstanding_amount": total_outstanding,
+            "total_outstanding": total_outstanding,
             "due_amount": float(rec.get("due_amount") or 0.0),
             "overdue_amount": float(rec.get("overdue_amount") or 0.0),
-            "invoices": lines,
+            "total_overdue": float(rec.get("overdue_amount") or 0.0),
+            "invoiced_pending": round(total_invoiced_pending, 2),
+            "total_payments": round(total_payments, 2),
+            "invoices": invoices,
+            "payments": payments,
             "monthly_breakdown": monthly_breakdown,
         }
 

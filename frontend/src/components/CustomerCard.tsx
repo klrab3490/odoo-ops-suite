@@ -29,6 +29,8 @@ export function CustomerCard({
   const hasEmail = emails.length > 0;
   const isOverdue = (customer.overdue_amount || 0) > 0;
   const state = getDeliveryState(customer, hasEmail);
+  const isSkipped = state === "skipped" || customer.status === "skipped" || Boolean(customer.is_skipped);
+  const canSelect = hasEmail && !isSkipped;
   const invoiceCount = customer.invoice_count ?? customer.invoices_count ?? 0;
 
   const handleCopyEmails = (e: React.MouseEvent) => {
@@ -41,17 +43,19 @@ export function CustomerCard({
   };
 
   const toggle = () => {
-    if (hasEmail) onToggle(customer.outstanding_id);
+    if (canSelect) onToggle(customer.outstanding_id);
   };
 
   return (
     <article
       onClick={toggle}
       className={`group relative rounded-xl p-4 flex flex-col transition-all duration-200 ${
-        hasEmail ? "cursor-pointer" : "cursor-not-allowed"
+        canSelect ? "cursor-pointer" : "cursor-default"
       } ${
         isSelected
           ? "bg-teal-50/40 ring-2 ring-teal-600 shadow-[0_4px_16px_-6px_rgb(13_148_136/0.35)]"
+          : isSkipped
+          ? "bg-purple-50/20 ring-1 ring-purple-200/80 shadow-[0_1px_2px_rgb(15_23_42/0.04)]"
           : "bg-white ring-1 ring-slate-200/90 shadow-[0_1px_2px_rgb(15_23_42/0.04)] hover:ring-slate-300 hover:shadow-[0_6px_20px_-8px_rgb(15_23_42/0.18)] hover:-translate-y-px"
       }`}
     >
@@ -60,7 +64,8 @@ export function CustomerCard({
         <input
           type="checkbox"
           checked={isSelected}
-          disabled={!hasEmail}
+          disabled={!canSelect}
+          title={isSkipped ? "SOA skipped for this account" : !hasEmail ? "Missing email in Odoo" : undefined}
           aria-label={`Select ${customer.customer_name}`}
           onClick={(e) => e.stopPropagation()}
           onChange={(e) => {
@@ -81,7 +86,12 @@ export function CustomerCard({
       </div>
 
       {/* Reason / last sent */}
-      {customer.is_delivered && customer.last_email_date ? (
+      {isSkipped ? (
+        <p className="mt-2.5 flex items-center gap-1.5 text-[12px] text-purple-700 font-medium" title={customer.reason || "SOA skipped for this account"}>
+          <Clock className="w-3.5 h-3.5 flex-shrink-0 opacity-70" />
+          <span className="truncate">{customer.reason || "SOA skipped for this account"}</span>
+        </p>
+      ) : customer.is_delivered && customer.last_email_date ? (
         <p className="mt-2.5 flex items-center gap-1.5 text-[12px] text-emerald-700">
           <CheckCircle2 className="w-3.5 h-3.5 flex-shrink-0" />
           <span className="truncate">Sent {customer.last_email_date.split(" ")[0]}</span>
