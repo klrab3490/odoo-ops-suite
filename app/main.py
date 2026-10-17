@@ -1,3 +1,4 @@
+import hmac
 import logging
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Depends, HTTPException, Security, status
@@ -27,7 +28,7 @@ security = HTTPBearer(auto_error=False)
 async def verify_api_key(credentials: HTTPAuthorizationCredentials = Security(security)):
     """Enforce API Key if configured in settings.API_KEY."""
     if settings.API_KEY:
-        if not credentials or credentials.credentials != settings.API_KEY:
+        if not credentials or not hmac.compare_digest(credentials.credentials, settings.API_KEY):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid or missing API key in Authorization Bearer header.",
