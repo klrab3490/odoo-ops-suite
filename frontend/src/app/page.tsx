@@ -78,6 +78,8 @@ export default function DashboardPage() {
   const [sendingProgress, setSendingProgress] = useState<{ current: number; total: number } | null>(null);
   const [isFlushing, setIsFlushing] = useState(false);
   const [isRetrying, setIsRetrying] = useState(false);
+  const [retryingId, setRetryingId] = useState<number | null>(null);
+  const [auditFilter, setAuditFilter] = useState<"all" | "failed" | "unsent" | "delivered" | "current">("all");
   const [confirmOpen, setConfirmOpen] = useState(false);
 
   // Toast Notifications
@@ -274,6 +276,26 @@ export default function DashboardPage() {
       addToast(`Failed to retry emails: ${msg}`, "error");
     } finally {
       setIsRetrying(false);
+    }
+  };
+
+  // Retry or Dispatch Single Customer
+  const handleRetrySingle = async (outstandingId: number) => {
+    setRetryingId(outstandingId);
+    try {
+      await sendCustomizedStatement({
+        outstanding_id: outstandingId,
+        reminder_level: selectedTemplate,
+        custom_note: customNote.trim() || null,
+        force_send: true,
+      });
+      addToast("Statement dispatched successfully to customer!", "success");
+      await loadData();
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      addToast(`Failed to dispatch statement: ${msg}`, "error");
+    } finally {
+      setRetryingId(null);
     }
   };
 
@@ -565,13 +587,224 @@ export default function DashboardPage() {
               </div>
             </div>
 
-            {/* Unsent first: it's the actionable list */}
-            {(auditData?.not_sent_customers || []).length > 0 && (
+            {/* Cycle Status Filter Chips */}
+            <div className="flex flex-wrap items-center gap-2 pt-1 pb-1">
+              <button
+                type="button"
+                onClick={() => setAuditFilter("all")}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                  auditFilter === "all"
+                    ? "bg-slate-900 text-white shadow-xs"
+                    : "bg-white text-slate-600 hover:bg-slate-100 ring-1 ring-slate-200"
+                }`}
+              >
+                All Companies
+                <span className={`px-1.5 py-0.2 rounded-full text-[11px] font-mono ${auditFilter === "all" ? "bg-slate-800 text-slate-200" : "bg-slate-100 text-slate-600"}`}>
+                  {(auditData?.delivered_customers?.length || 0) + (auditData?.not_sent_customers?.length || 0) + (auditData?.failed_customers?.length || 0) + (auditData?.current_customers?.length || 0)}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setAuditFilter("failed")}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                  auditFilter === "failed"
+                    ? "bg-rose-700 text-white shadow-xs"
+                    : "bg-white text-slate-700 hover:bg-rose-50/60 ring-1 ring-slate-200"
+                }`}
+              >
+                <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0" />
+                Email failed
+                <span className={`px-1.5 py-0.2 rounded-full text-[11px] font-mono ${
+                  auditFilter === "failed"
+                    ? "bg-rose-800 text-white"
+                    : (auditData?.failed_customers?.length || 0) > 0
+                    ? "bg-rose-100 text-rose-800 font-bold"
+                    : "bg-slate-100 text-slate-500"
+                }`}>
+                  {auditData?.failed_customers?.length || 0}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setAuditFilter("unsent")}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                  auditFilter === "unsent"
+                    ? "bg-amber-600 text-white shadow-xs"
+                    : "bg-white text-slate-700 hover:bg-amber-50/60 ring-1 ring-slate-200"
+                }`}
+              >
+                <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
+                Unsent (&gt;30d)
+                <span className={`px-1.5 py-0.2 rounded-full text-[11px] font-mono ${auditFilter === "unsent" ? "bg-amber-700 text-white" : "bg-amber-100 text-amber-800"}`}>
+                  {auditData?.not_sent_customers?.length || 0}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setAuditFilter("delivered")}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                  auditFilter === "delivered"
+                    ? "bg-emerald-700 text-white shadow-xs"
+                    : "bg-white text-slate-700 hover:bg-emerald-50/60 ring-1 ring-slate-200"
+                }`}
+              >
+                <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+                Delivered
+                <span className={`px-1.5 py-0.2 rounded-full text-[11px] font-mono ${auditFilter === "delivered" ? "bg-emerald-800 text-white" : "bg-emerald-100 text-emerald-800"}`}>
+                  {auditData?.delivered_customers?.length || 0}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setAuditFilter("current")}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                  auditFilter === "current"
+                    ? "bg-slate-700 text-white shadow-xs"
+                    : "bg-white text-slate-700 hover:bg-slate-100 ring-1 ring-slate-200"
+                }`}
+              >
+                <span className="w-2 h-2 rounded-full bg-slate-400 shrink-0" />
+                Within terms (&lt;30d)
+                <span className={`px-1.5 py-0.2 rounded-full text-[11px] font-mono ${auditFilter === "current" ? "bg-slate-800 text-white" : "bg-slate-100 text-slate-600"}`}>
+                  {auditData?.current_customers?.length || 0}
+                </span>
+              </button>
+            </div>
+
+            {/* SECTION 1: FAILED EMAILS LIST */}
+            {(auditFilter === "all" || auditFilter === "failed") && (
               <section className="space-y-3">
-                <AuditHeading dot="bg-amber-500" title="Not sent yet" count={auditData?.not_sent_customers.length || 0} />
+                <AuditHeading
+                  dot="bg-rose-500"
+                  title="Email delivery failed"
+                  count={auditData?.failed_customers?.length || 0}
+                  note="Bounced, SMTP exceptions, or rejected recipients"
+                />
+
+                {(auditData?.failed_customers || []).length === 0 ? (
+                  <div className="p-4 rounded-xl bg-white border border-slate-200/90 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div className="flex items-start sm:items-center gap-3">
+                      <div className="w-8 h-8 rounded-lg bg-emerald-50 border border-emerald-200/60 text-emerald-600 flex items-center justify-center shrink-0">
+                        <CheckCircle2 className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <p className="text-xs font-semibold text-slate-900">0 Email Delivery Failures</p>
+                        <p className="text-[12px] text-slate-500">
+                          All statements dispatched in this billing cycle reached customer mailboxes without bounces or SMTP errors.
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleRetryFailed}
+                      disabled={isRetrying}
+                      className={`${buttonStyles.secondary} text-xs py-1.5 shrink-0 self-start sm:self-center`}
+                    >
+                      {isRetrying ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RotateCcw className="w-3.5 h-3.5" />}
+                      Check & retry failed in queue
+                    </button>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-3">
+                    {(auditData?.failed_customers || []).map((c) => {
+                      const emails = parseEmailList(c.email);
+                      const isRetryingThis = retryingId === c.outstanding_id;
+                      return (
+                        <article
+                          key={c.outstanding_id}
+                          className="bg-white rounded-xl border border-rose-300 shadow-sm p-4 flex flex-col ring-1 ring-rose-500/10"
+                        >
+                          <AuditCardHeader
+                            name={c.customer_name}
+                            meta={`#${c.outstanding_id} · partner ${c.partner_id}`}
+                          />
+                          <div className="mt-3 text-[16px] font-semibold tracking-tight text-slate-900 tabular">
+                            <span className="text-[11px] font-medium text-slate-400 mr-1">AED</span>
+                            {formatAmount(c.outstanding_balance)}
+                            <span className="ml-1.5 text-[12px] font-normal text-rose-600 font-medium">delivery failed</span>
+                          </div>
+
+                          <div className="mt-3 flex-1 space-y-2.5">
+                            {emails.length === 0 ? (
+                              <p className="flex items-center gap-1.5 rounded-lg bg-rose-50/70 px-2.5 py-2 text-[12px] text-rose-700">
+                                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                                No email address in Odoo
+                              </p>
+                            ) : (
+                              <EmailList emails={emails} />
+                            )}
+
+                            {/* Failure reason card */}
+                            <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200/80 text-[11.5px] text-rose-800 space-y-1">
+                              <div className="flex items-center gap-1.5 font-semibold text-rose-900">
+                                <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                                Failure Reason
+                              </div>
+                              <p className="text-[11px] leading-relaxed break-words font-mono text-rose-700">
+                                {c.failure_reason || c.error_reason || c.reason || "SMTP transmission error or rejected by server"}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="mt-4 pt-3 border-t border-slate-100 flex flex-col gap-2">
+                            <button
+                              type="button"
+                              onClick={() => handleRetrySingle(c.outstanding_id)}
+                              disabled={isRetryingThis || emails.length === 0}
+                              className={`${buttonStyles.primary} w-full text-xs py-1.5 justify-center`}
+                            >
+                              {isRetryingThis ? (
+                                <>
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" /> Retrying…
+                                </>
+                              ) : (
+                                <>
+                                  <RotateCcw className="w-3.5 h-3.5" /> Retry sending now
+                                </>
+                              )}
+                            </button>
+                            <div className="flex items-center justify-between">
+                              <button
+                                type="button"
+                                onClick={() => setInvoicesCustomerId(c.outstanding_id)}
+                                className={buttonStyles.ghost}
+                              >
+                                Invoices
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleSelectForSOA(c.outstanding_id)}
+                                className={buttonStyles.ghost}
+                              >
+                                Select for dispatch
+                              </button>
+                            </div>
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            )}
+
+            {/* SECTION 2: UNSENT (>30d overdue) */}
+            {(auditFilter === "all" || auditFilter === "unsent") && (auditData?.not_sent_customers || []).length > 0 && (
+              <section className="space-y-3">
+                <AuditHeading
+                  dot="bg-amber-500"
+                  title="Not sent yet (>30d overdue)"
+                  count={auditData?.not_sent_customers?.length || 0}
+                  note="Overdue invoices requiring statement dispatch"
+                />
                 <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-3">
                   {(auditData?.not_sent_customers || []).map((c) => {
                     const emails = parseEmailList(c.email);
+                    const isRetryingThis = retryingId === c.outstanding_id;
                     return (
                       <article
                         key={c.outstanding_id}
@@ -593,15 +826,40 @@ export default function DashboardPage() {
                             <EmailList emails={emails} />
                           )}
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => handleSelectForSOA(c.outstanding_id)}
-                          disabled={emails.length === 0}
-                          className={buttonStyles.secondary + " mt-4 w-full"}
-                        >
-                          <Send className="w-3.5 h-3.5" />
-                          Select for dispatch
-                        </button>
+                        <div className="mt-4 pt-3 border-t border-slate-100 flex flex-col gap-2">
+                          <button
+                            type="button"
+                            onClick={() => handleRetrySingle(c.outstanding_id)}
+                            disabled={isRetryingThis || emails.length === 0}
+                            className={buttonStyles.secondary + " w-full text-xs justify-center"}
+                          >
+                            {isRetryingThis ? (
+                              <>
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" /> Dispatching…
+                              </>
+                            ) : (
+                              <>
+                                <Send className="w-3.5 h-3.5" /> Send statement now
+                              </>
+                            )}
+                          </button>
+                          <div className="flex items-center justify-between">
+                            <button
+                              type="button"
+                              onClick={() => setInvoicesCustomerId(c.outstanding_id)}
+                              className={buttonStyles.ghost}
+                            >
+                              Invoices
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleSelectForSOA(c.outstanding_id)}
+                              className={buttonStyles.ghost}
+                            >
+                              Select for dispatch
+                            </button>
+                          </div>
+                        </div>
                       </article>
                     );
                   })}
@@ -609,30 +867,17 @@ export default function DashboardPage() {
               </section>
             )}
 
-            <section className="space-y-3">
-              <AuditHeading
-                dot="bg-emerald-500"
-                title="Delivered"
-                count={auditData?.delivered_customers.length || 0}
-                note="Verified in Odoo chatter"
-              />
-              {(auditData?.delivered_customers || []).length === 0 ? (
-                <div className="py-12 flex flex-col items-center text-center bg-white rounded-xl ring-1 ring-slate-200/80">
-                  <div className="w-10 h-10 rounded-xl bg-slate-100 text-slate-400 flex items-center justify-center">
-                    <LayoutGrid className="w-5 h-5" />
-                  </div>
-                  <p className="mt-3 text-[14px] font-medium text-slate-800">
-                    {isLoading ? "Loading delivery records…" : "Nothing delivered in this cycle yet"}
-                  </p>
-                  {!isLoading && (
-                    <p className="mt-1 text-[13px] text-slate-500">
-                      Statements show up here once Odoo logs them in the customer&apos;s chatter.
-                    </p>
-                  )}
-                </div>
-              ) : (
+            {/* SECTION 3: WITHIN TERMS (<30d) */}
+            {(auditFilter === "all" || auditFilter === "current") && (auditData?.current_customers || []).length > 0 && (
+              <section className="space-y-3">
+                <AuditHeading
+                  dot="bg-slate-400"
+                  title="Within credit terms (<30d)"
+                  count={auditData?.current_customers?.length || 0}
+                  note="Recent invoices within standard payment terms"
+                />
                 <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-3">
-                  {(auditData?.delivered_customers || []).map((c) => {
+                  {(auditData?.current_customers || []).map((c) => {
                     const emails = parseEmailList(c.email);
                     return (
                       <article
@@ -642,11 +887,11 @@ export default function DashboardPage() {
                         <AuditCardHeader
                           name={c.customer_name}
                           meta={`#${c.outstanding_id} · partner ${c.partner_id}`}
-                          sent={c.last_message_date ? c.last_message_date.split(" ")[0] : "Verified"}
                         />
                         <div className="mt-3 text-[16px] font-semibold tracking-tight text-slate-900 tabular">
                           <span className="text-[11px] font-medium text-slate-400 mr-1">AED</span>
                           {formatAmount(c.outstanding_balance)}
+                          <span className="ml-1.5 text-[12px] font-normal text-slate-500">within terms</span>
                         </div>
                         <div className="mt-3 flex-1">
                           <EmailList emails={emails} />
@@ -655,16 +900,76 @@ export default function DashboardPage() {
                           <button type="button" onClick={() => setInvoicesCustomerId(c.outstanding_id)} className={buttonStyles.ghost}>
                             Invoices
                           </button>
-                          <button type="button" onClick={() => setPreviewCustomerId(c.outstanding_id)} className={buttonStyles.ghost}>
-                            Preview email
+                          <button type="button" onClick={() => handleSelectForSOA(c.outstanding_id)} className={buttonStyles.ghost}>
+                            Select for dispatch
                           </button>
                         </div>
                       </article>
                     );
                   })}
                 </div>
-              )}
-            </section>
+              </section>
+            )}
+
+            {/* SECTION 4: DELIVERED */}
+            {(auditFilter === "all" || auditFilter === "delivered") && (
+              <section className="space-y-3">
+                <AuditHeading
+                  dot="bg-emerald-500"
+                  title="Delivered"
+                  count={auditData?.delivered_customers?.length || 0}
+                  note="Verified in Odoo chatter"
+                />
+                {(auditData?.delivered_customers || []).length === 0 ? (
+                  <div className="py-12 flex flex-col items-center text-center bg-white rounded-xl ring-1 ring-slate-200/80">
+                    <div className="w-10 h-10 rounded-xl bg-slate-100 text-slate-400 flex items-center justify-center">
+                      <LayoutGrid className="w-5 h-5" />
+                    </div>
+                    <p className="mt-3 text-[14px] font-medium text-slate-800">
+                      {isLoading ? "Loading delivery records…" : "Nothing delivered in this cycle yet"}
+                    </p>
+                    {!isLoading && (
+                      <p className="mt-1 text-[13px] text-slate-500">
+                        Statements show up here once Odoo logs them in the customer&apos;s chatter.
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-3">
+                    {(auditData?.delivered_customers || []).map((c) => {
+                      const emails = parseEmailList(c.email);
+                      return (
+                        <article
+                          key={c.outstanding_id}
+                          className="bg-white rounded-xl ring-1 ring-slate-200/90 shadow-[0_1px_2px_rgb(15_23_42/0.04)] p-4 flex flex-col"
+                        >
+                          <AuditCardHeader
+                            name={c.customer_name}
+                            meta={`#${c.outstanding_id} · partner ${c.partner_id}`}
+                            sent={c.last_message_date ? c.last_message_date.split(" ")[0] : "Verified"}
+                          />
+                          <div className="mt-3 text-[16px] font-semibold tracking-tight text-slate-900 tabular">
+                            <span className="text-[11px] font-medium text-slate-400 mr-1">AED</span>
+                            {formatAmount(c.outstanding_balance)}
+                          </div>
+                          <div className="mt-3 flex-1">
+                            <EmailList emails={emails} />
+                          </div>
+                          <div className="mt-3 -mx-1.5 -mb-1.5 pt-2 border-t border-slate-100 flex items-center justify-between">
+                            <button type="button" onClick={() => setInvoicesCustomerId(c.outstanding_id)} className={buttonStyles.ghost}>
+                              Invoices
+                            </button>
+                            <button type="button" onClick={() => setPreviewCustomerId(c.outstanding_id)} className={buttonStyles.ghost}>
+                              Preview email
+                            </button>
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            )}
           </div>
         )}
 

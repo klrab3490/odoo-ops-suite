@@ -139,6 +139,26 @@ class EmailTrackerService:
             for nr in notif_records:
                 notifs[nr["id"]] = nr
 
+        # Also batch fetch any mail.mail exceptions for these partner.outstanding records
+        failed_mail_by_res: Dict[int, Dict[str, Any]] = {}
+        try:
+            failed_mails = self.odoo.search_read(
+                "mail.mail",
+                domain=[
+                    ("model", "=", "partner.outstanding"),
+                    ("res_id", "in", [r["id"] for r in recs]),
+                    ("state", "=", "exception"),
+                ],
+                fields=["id", "res_id", "failure_reason", "date"],
+                order="date desc",
+                limit=100,
+            )
+            for fm in failed_mails:
+                if fm.get("res_id") and fm["res_id"] not in failed_mail_by_res:
+                    failed_mail_by_res[fm["res_id"]] = fm
+        except Exception as me:
+            logger.warning(f"Could not batch read failed mail.mail records: {me}")
+
         # Batch fetch all outstanding lines to evaluate invoice age (> 30 days)
         all_line_ids: List[int] = []
         for r in recs:
@@ -284,8 +304,12 @@ class EmailTrackerService:
                 statuses = [notifs[nid]["notification_status"] for nid in nids if nid in notifs]
                 fail_reasons = [notifs[nid]["failure_reason"] for nid in nids if notifs.get(nid, {}).get("failure_reason")]
 
+                mail_err = failed_mail_by_res.get(rid)
+                if mail_err and mail_err.get("failure_reason") and not fail_reasons:
+                    fail_reasons.append(mail_err["failure_reason"])
+
                 status_label = statuses[0] if statuses else "sent"
-                is_failed = any(s in ("exception", "bounce") for s in statuses)
+                is_failed = any(s in ("exception", "bounce") for s in statuses) or bool(mail_err)
 
                 item_info = {
                     "outstanding_id": rid,
