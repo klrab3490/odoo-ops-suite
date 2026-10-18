@@ -18,7 +18,7 @@ import {
   Check,
   Plus,
 } from "lucide-react";
-import { PriceComparisonResponse, PriceComparisonLine } from "@/types/pricelist";
+import { PriceComparisonResponse, PriceComparisonLine, PriceComparisonSummary } from "@/types/pricelist";
 import {
   fetchPricelistInvoiceComparison,
   fetchPartnerPriceComparison,
@@ -37,6 +37,7 @@ interface PriceComparisonViewProps {
   onOpenPricelist?: (pricelistId: number) => void;
   onToast?: (msg: string, type: "success" | "error" | "info") => void;
   onRuleUpdated?: () => void;
+  onAuditLoaded?: (summary: PriceComparisonSummary) => void;
 }
 
 export function PriceComparisonView({
@@ -47,6 +48,7 @@ export function PriceComparisonView({
   onOpenPricelist,
   onToast,
   onRuleUpdated,
+  onAuditLoaded,
 }: PriceComparisonViewProps) {
   const [data, setData] = useState<PriceComparisonResponse | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -85,6 +87,7 @@ export function PriceComparisonView({
           setData(res);
           setError(null);
           setIsLoading(false);
+          onAuditLoaded?.(res.summary);
         }
       })
       .catch((err: unknown) => {

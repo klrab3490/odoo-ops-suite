@@ -444,20 +444,27 @@ def get_companies_overview(
         # 5. Fetch rules only for pricelists that had deliveries this month
         rules_by_pl_prod: Dict[tuple[int, int], Dict[str, Any]] = {}
         rules_by_pl_tmpl: Dict[tuple[int, int], Dict[str, Any]] = {}
+        rules_by_pl_categ: Dict[tuple[int, int], Dict[str, Any]] = {}
+        rules_by_pl_global: Dict[int, Dict[str, Any]] = {}
         if relevant_pl_ids:
             items_raw = odoo_client.search_read(
                 "product.pricelist.item",
                 domain=[("pricelist_id", "in", list(relevant_pl_ids))],
-                fields=["id", "pricelist_id", "applied_on", "product_tmpl_id", "product_id", "fixed_price", "compute_price"],
+                fields=["id", "pricelist_id", "applied_on", "product_tmpl_id", "product_id", "categ_id", "fixed_price", "compute_price", "percent_price"],
                 limit=5000,
             )
             for it in items_raw:
                 pl_ref = it.get("pricelist_id")
                 pl_id = pl_ref[0] if isinstance(pl_ref, (list, tuple)) else pl_ref
+                app_on = it.get("applied_on")
                 if it.get("product_id") and isinstance(it["product_id"], (list, tuple)):
                     rules_by_pl_prod[(pl_id, it["product_id"][0])] = it
                 if it.get("product_tmpl_id") and isinstance(it["product_tmpl_id"], (list, tuple)):
                     rules_by_pl_tmpl[(pl_id, it["product_tmpl_id"][0])] = it
+                if it.get("categ_id") and isinstance(it["categ_id"], (list, tuple)):
+                    rules_by_pl_categ[(pl_id, it["categ_id"][0])] = it
+                if app_on == "3_global":
+                    rules_by_pl_global[pl_id] = it
 
         # 6. Fetch lines for this month's invoices to detect price conflicts
         partner_conflicts: Dict[int, List[Dict[str, Any]]] = {}
@@ -468,6 +475,27 @@ def get_companies_overview(
                 fields=["id", "move_id", "partner_id", "product_id", "price_unit", "discount"],
                 limit=3000,
             )
+
+            # Pre-fetch product info (template, category, list_price) to match rule hierarchy
+            unique_prod_ids = list({
+                l["product_id"][0]
+                for l in lines_raw
+                if l.get("product_id") and isinstance(l["product_id"], (list, tuple))
+            })
+            prod_info_map: Dict[int, Dict[str, Any]] = {}
+            if unique_prod_ids:
+                try:
+                    products_raw = odoo_client.search_read(
+                        "product.product",
+                        domain=[("id", "in", unique_prod_ids)],
+                        fields=["id", "product_tmpl_id", "categ_id", "list_price"],
+                        limit=5000,
+                    )
+                    for p in products_raw:
+                        prod_info_map[p["id"]] = p
+                except Exception as e:
+                    logger.warning(f"Could not fetch product details for pricing audit: {e}")
+
             for l in lines_raw:
                 p_field = l.get("partner_id")
                 prod_field = l.get("product_id")
@@ -485,7 +513,21 @@ def get_companies_overview(
                 discount = float(l.get("discount") or 0.0)
                 eff_price = round(price_unit * (1.0 - (discount / 100.0)), 2)
 
+                p_info = prod_info_map.get(prod_id, {})
+                tmpl_info = p_info.get("product_tmpl_id")
+                tmpl_id = tmpl_info[0] if isinstance(tmpl_info, (list, tuple)) else None
+                categ_info = p_info.get("categ_id")
+                categ_id = categ_info[0] if isinstance(categ_info, (list, tuple)) else None
+
+                # Rule hierarchy: variant -> template -> category -> global
                 rule = rules_by_pl_prod.get((pl_id, prod_id))
+                if not rule and tmpl_id:
+                    rule = rules_by_pl_tmpl.get((pl_id, tmpl_id))
+                if not rule and categ_id:
+                    rule = rules_by_pl_categ.get((pl_id, categ_id))
+                if not rule:
+                    rule = rules_by_pl_global.get(pl_id)
+
                 if not rule:
                     partner_conflicts.setdefault(p_id, []).append({
                         "type": "not_in_template",
@@ -493,13 +535,22 @@ def get_companies_overview(
                         "template_price": None,
                     })
                 else:
-                    template_price = round(float(rule.get("fixed_price") or 0.0), 2)
-                    if abs(eff_price - template_price) > 0.01:
+                    compute = rule.get("compute_price") or "fixed"
+                    if compute == "percentage":
+                        base_p = float(p_info.get("list_price") or 0.0)
+                        pct = float(rule.get("percent_price") or 0.0)
+                        template_price = round(base_p * (1.0 - (pct / 100.0)), 2)
+                    else:
+                        template_price = round(float(rule.get("fixed_price") or 0.0), 2)
+
+                    diff = round(eff_price - template_price, 2)
+                    # When exact match, don't show conflict
+                    if abs(diff) > 0.01:
                         partner_conflicts.setdefault(p_id, []).append({
                             "type": "price_diff",
                             "invoiced_price": eff_price,
                             "template_price": template_price,
-                            "diff": round(eff_price - template_price, 2),
+                            "diff": diff,
                         })
 
         # Map pl_id to list of companies that use it (for shared pricelist detection)
@@ -528,15 +579,17 @@ def get_companies_overview(
             has_delivery = inv_count > 0
 
             conflicts = partner_conflicts.get(c_id, [])
-            has_conflict = len(conflicts) > 0
+            diff_count = sum(1 for x in conflicts if x["type"] == "price_diff")
+            missing_count = sum(1 for x in conflicts if x["type"] == "not_in_template")
+
+            # Only actual price discrepancies constitute conflicts.
+            # When exact match (or prices match template rules), do NOT show conflict.
+            has_conflict = diff_count > 0
+            conflict_count = diff_count
 
             conflict_summary = None
             if has_conflict:
-                diff_count = sum(1 for x in conflicts if x["type"] == "price_diff")
-                missing_count = sum(1 for x in conflicts if x["type"] == "not_in_template")
-                parts = []
-                if diff_count:
-                    parts.append(f"{diff_count} price discrepancy line{'s' if diff_count > 1 else ''}")
+                parts = [f"{diff_count} price discrepancy line{'s' if diff_count > 1 else ''}"]
                 if missing_count:
                     parts.append(f"{missing_count} product{'s' if missing_count > 1 else ''} not in template")
                 conflict_summary = " & ".join(parts)

@@ -35,6 +35,7 @@ import {
   CustomerOption,
   CurrencyOption,
   CompanyPricingItem,
+  PriceComparisonSummary,
 } from "@/types/pricelist";
 import { LocationMetadata } from "@/types/company";
 import {
@@ -185,6 +186,30 @@ export function PriceListsView({ onToast }: PriceListsViewProps) {
     [onToast]
   );
 
+  // Handle updated audit data from PriceComparisonView
+  const handleAuditLoaded = useCallback(
+    (partnerId: number | undefined, summary: PriceComparisonSummary) => {
+      if (!partnerId) return;
+      const hasDiscrepancy = summary.discrepancy_lines > 0;
+      setCompanies((prev) =>
+        prev.map((c) => {
+          if (c.partner_id === partnerId) {
+            return {
+              ...c,
+              has_price_conflict_this_month: hasDiscrepancy,
+              conflict_count: summary.discrepancy_lines,
+              conflict_summary: hasDiscrepancy
+                ? `${summary.discrepancy_lines} price discrepancy line${summary.discrepancy_lines > 1 ? "s" : ""}`
+                : null,
+            };
+          }
+          return c;
+        })
+      );
+    },
+    []
+  );
+
   // Sync All Pricelists, Companies & Metadata on mount or when activeOnly changes
   useEffect(() => {
     let ignore = false;
@@ -328,7 +353,7 @@ export function PriceListsView({ onToast }: PriceListsViewProps) {
   const companyCounts = useMemo(() => {
     return {
       all: companies.length,
-      conflicts: companies.filter((c) => c.has_price_conflict_this_month).length,
+      conflicts: companies.filter((c) => c.has_price_conflict_this_month && c.conflict_count > 0).length,
       deliveries: companies.filter((c) => c.has_delivery_this_month).length,
       withPricelist: companies.filter((c) => c.has_pricelist).length,
       noPricelist: companies.filter((c) => !c.has_pricelist).length,
@@ -338,7 +363,7 @@ export function PriceListsView({ onToast }: PriceListsViewProps) {
   // Filtered Companies List
   const filteredCompanies = useMemo(() => {
     return companies.filter((c) => {
-      if (companyFilter === "conflicts" && !c.has_price_conflict_this_month) return false;
+      if (companyFilter === "conflicts" && (!c.has_price_conflict_this_month || c.conflict_count === 0)) return false;
       if (companyFilter === "deliveries" && !c.has_delivery_this_month) return false;
       if (companyFilter === "with_pricelist" && !c.has_pricelist) return false;
       if (companyFilter === "no_pricelist" && c.has_pricelist) return false;
@@ -984,7 +1009,7 @@ export function PriceListsView({ onToast }: PriceListsViewProps) {
             ) : (
               filteredCompanies.map((c) => {
                 const isSelected = c.partner_id === selectedCompanyId;
-                const hasConflict = c.has_price_conflict_this_month;
+                const hasConflict = c.has_price_conflict_this_month && c.conflict_count > 0;
                 const hasDelivery = c.has_delivery_this_month;
 
                 return (
@@ -1286,7 +1311,7 @@ export function PriceListsView({ onToast }: PriceListsViewProps) {
                   >
                     <ShieldCheck className="w-3.5 h-3.5" />
                     Invoice price audit
-                    {selectedCompany?.has_price_conflict_this_month ? (
+                    {selectedCompany?.has_price_conflict_this_month && selectedCompany.conflict_count > 0 ? (
                       <span className="px-1.5 py-0.5 rounded-full text-[10.5px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
                         ⚠️ {selectedCompany.conflict_count}
                       </span>
@@ -1312,6 +1337,9 @@ export function PriceListsView({ onToast }: PriceListsViewProps) {
                       loadDetail(pricelistDetail.id);
                       await loadCompanies(true);
                     }}
+                    onAuditLoaded={(summary) =>
+                      handleAuditLoaded(selectedCompany?.partner_id || pricelistDetail.partner?.id, summary)
+                    }
                     onToast={onToast}
                   />
                 </div>
@@ -1590,14 +1618,14 @@ export function PriceListsView({ onToast }: PriceListsViewProps) {
               </div>
               <div
                 className={`p-3 rounded-lg border ${
-                  selectedCompany.has_price_conflict_this_month
+                  selectedCompany.has_price_conflict_this_month && selectedCompany.conflict_count > 0
                     ? "border-amber-300 bg-amber-50/50"
                     : "border-slate-200/80 bg-slate-50/50"
                 }`}
               >
                 <div className="text-[11.5px] text-slate-500">Price conflicts</div>
                 <div className="mt-0.5 text-[16px] font-semibold tabular flex items-center gap-1.5">
-                  {selectedCompany.has_price_conflict_this_month ? (
+                  {selectedCompany.has_price_conflict_this_month && selectedCompany.conflict_count > 0 ? (
                     <span className="text-amber-800 flex items-center gap-1 font-bold">
                       <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
                       {selectedCompany.conflict_count} flagged lines
@@ -1641,7 +1669,7 @@ export function PriceListsView({ onToast }: PriceListsViewProps) {
               <div className="flex items-center gap-2 px-3.5 py-2 text-[13px] font-medium border-b-2 border-teal-600 text-teal-700 bg-teal-50/40 -mb-px">
                 <ShieldCheck className="w-3.5 h-3.5" />
                 Invoice price audit
-                {selectedCompany.has_price_conflict_this_month ? (
+                {selectedCompany.has_price_conflict_this_month && selectedCompany.conflict_count > 0 ? (
                   <span className="px-1.5 py-0.5 rounded-full text-[10.5px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
                     ⚠️ {selectedCompany.conflict_count}
                   </span>
@@ -1661,6 +1689,9 @@ export function PriceListsView({ onToast }: PriceListsViewProps) {
               onRuleUpdated={async () => {
                 await loadCompanies(true);
               }}
+              onAuditLoaded={(summary) =>
+                handleAuditLoaded(selectedCompany.partner_id, summary)
+              }
               onToast={onToast}
             />
           </div>
