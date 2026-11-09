@@ -213,7 +213,7 @@ class SkipService:
                         "outstanding_id": r["id"],
                         "partner_id": r["partner_id"][0] if r.get("partner_id") else None,
                         "name": r["name"],
-                        "email": r.get("email"),
+                        "email": r.get("email") if r.get("email") else None,
                         "reason": "Send Email disabled in Odoo (followup_email=False)",
                         "skipped_at": None,
                     })

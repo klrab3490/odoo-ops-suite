@@ -58,6 +58,8 @@ export interface SendCustomizedStatementPayload {
   custom_subject?: string | null;
   custom_note?: string | null;
   recipient_email_override?: string | null;
+  to_emails?: string[] | null;
+  cc_emails?: string[] | null;
   force_send?: boolean;
   bypass_skip?: boolean;
 }
@@ -70,6 +72,26 @@ export async function sendCustomizedStatement(payload: SendCustomizedStatementPa
     body: JSON.stringify(payload),
   });
   return handleResponse<{ status: string; message: string; mail_id?: number }>(res);
+}
+
+export async function updateCustomerEmails(
+  outstandingId: number,
+  toEmails: string[],
+  ccEmails: string[] = []
+) {
+  const url = `${API_BASE}/api/v1/emails/${outstandingId}/emails`;
+  const res = await fetch(url, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ to_emails: toEmails, cc_emails: ccEmails }),
+  });
+  return handleResponse<{
+    success: boolean;
+    email: string;
+    to_emails: string[];
+    cc_emails: string[];
+    message: string;
+  }>(res);
 }
 
 export async function fetchSkippedAccounts() {

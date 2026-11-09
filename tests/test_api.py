@@ -150,6 +150,8 @@ class TestOdooAPI(unittest.TestCase):
             custom_subject=None,
             custom_note="Please clear this week.",
             recipient_email_override="ap@hotelajman.com",
+            to_emails=None,
+            cc_emails=None,
             force_send=True,
             bypass_skip=False,
         )
@@ -196,6 +198,105 @@ class TestOdooAPI(unittest.TestCase):
         self.assertIn("Please arrange settlement immediately.", args[3]["email_values"]["body_html"])
         self.assertIn("Rahul A B", args[3]["email_values"]["body_html"])
         self.assertIn("https://www.obaidgases.com", args[3]["email_values"]["body_html"])
+
+    def test_email_tracker_service_send_with_multiple_to_and_cc(self):
+        from app.odoo.email_tracker import EmailTrackerService
+        mock_odoo = MagicMock()
+        mock_odoo.search_read.side_effect = [
+            # 1. partner.outstanding record
+            [{
+                "id": 11,
+                "name": "Avalon Hotel L.L.C",
+                "partner_id": [201, "Avalon Hotel"],
+                "email": "primary@avalon.com",
+                "outstanding_amount": 5000.0,
+                "overdue_amount": 5000.0,
+            }],
+            # 2. template check
+            [{"id": 28}],
+        ]
+        mock_odoo.execute_kw.return_value = 99887
+
+        service = EmailTrackerService(client=mock_odoo)
+        result = service.send_customized_statement_email(
+            outstanding_id=11,
+            reminder_level="credit_exceeded",
+            to_emails=["ap1@avalon.com", "ap2@avalon.com"],
+            cc_emails=["cfo@avalon.com", "manager@avalon.com"],
+        )
+
+        self.assertEqual(result["status"], "sent")
+        self.assertEqual(result["mail_id"], 99887)
+        self.assertEqual(result["to_emails"], ["ap1@avalon.com", "ap2@avalon.com"])
+        self.assertEqual(result["cc_emails"], ["cfo@avalon.com", "manager@avalon.com"])
+        self.assertEqual(result["recipient_email"], "ap1@avalon.com, ap2@avalon.com")
+
+        mock_odoo.execute_kw.assert_called_once()
+        args, kwargs = mock_odoo.execute_kw.call_args
+        email_vals = args[3]["email_values"]
+        self.assertEqual(email_vals["email_to"], "ap1@avalon.com, ap2@avalon.com")
+        self.assertEqual(email_vals["email_cc"], "cfo@avalon.com, manager@avalon.com")
+        self.assertEqual(email_vals["recipient_ids"], [(5, 0, 0)])
+
+    def test_email_tracker_service_auto_split_semicolon_emails(self):
+        from app.odoo.email_tracker import EmailTrackerService
+        mock_odoo = MagicMock()
+        mock_odoo.search_read.side_effect = [
+            # 1. partner.outstanding record with multiple semicolon-separated emails
+            [{
+                "id": 15,
+                "name": "Bab Al Shams Desert Hotel",
+                "partner_id": [301, "Bab Al Shams"],
+                "email": "ap@babalshams.com; manager@babalshams.com; cfo@babalshams.com",
+                "outstanding_amount": 12000.0,
+                "overdue_amount": 12000.0,
+            }],
+            # 2. template check
+            [{"id": 28}],
+        ]
+        mock_odoo.execute_kw.return_value = 88776
+
+        service = EmailTrackerService(client=mock_odoo)
+        result = service.send_customized_statement_email(
+            outstanding_id=15,
+            reminder_level="credit_exceeded",
+        )
+
+        self.assertEqual(result["status"], "sent")
+        self.assertEqual(result["to_emails"], ["ap@babalshams.com"])
+        self.assertEqual(result["cc_emails"], ["manager@babalshams.com", "cfo@babalshams.com"])
+
+        mock_odoo.execute_kw.assert_called_once()
+        args, kwargs = mock_odoo.execute_kw.call_args
+        email_vals = args[3]["email_values"]
+        self.assertEqual(email_vals["email_to"], "ap@babalshams.com")
+        self.assertEqual(email_vals["email_cc"], "manager@babalshams.com, cfo@babalshams.com")
+        self.assertEqual(email_vals["recipient_ids"], [(5, 0, 0)])
+
+    def test_update_customer_emails(self):
+        from app.odoo.email_tracker import EmailTrackerService
+        mock_odoo = MagicMock()
+        mock_odoo.search_read.return_value = [{
+            "id": 11,
+            "name": "Avalon Hotel L.L.C",
+            "partner_id": [209, "Avalon Hotel L.L.C"],
+            "email": "old@avalon.com",
+        }]
+
+        service = EmailTrackerService(client=mock_odoo)
+        res = service.update_customer_emails(
+            outstanding_id=11,
+            to_emails=["ap1@avalon.com", "ap2@avalon.com"],
+            cc_emails=["cfo@avalon.com"],
+        )
+
+        self.assertTrue(res["success"])
+        self.assertEqual(res["to_emails"], ["ap1@avalon.com", "ap2@avalon.com"])
+        self.assertEqual(res["cc_emails"], ["cfo@avalon.com"])
+        self.assertEqual(res["email"], "ap1@avalon.com;ap2@avalon.com;cfo@avalon.com")
+
+        # Verify partner.outstanding write, res.partner write, and chatter notes were called
+        self.assertEqual(mock_odoo.execute_kw.call_count, 4)
 
     def test_reminder_templates_endpoint(self):
         response = self.client.get("/api/v1/emails/reminder-templates")
@@ -1068,8 +1169,165 @@ class TestOdooAPI(unittest.TestCase):
         self.assertEqual(resp2.status_code, 200)
         self.assertEqual(resp2.json()["mail_id"], 9999)
 
+    @patch("app.routers.pricelists.odoo_client")
+    def test_quotation_template_endpoints(self, mock_odoo):
+        """Test getting and registering quotation price change template."""
+        mock_odoo.search_read.side_effect = [
+            # 1. get_price_change_quotation_template
+            [{
+                "id": 33,
+                "name": "Sales: Price Change Notice",
+                "model": "sale.order",
+                "model_id": [519, "Sales Order"],
+                "subject": "Notice of Price Revision",
+                "report_template_ids": [313],
+            }],
+            # 2. register: model lookup
+            [{"id": 519}],
+            # 3. register: report lookup
+            [{"id": 313, "name": "PDF Quote", "report_name": "sale.report_saleorder"}],
+            # 4. register: existing template lookup
+            [{"id": 33, "name": "Sales: Price Change Notice"}],
+        ]
+        mock_odoo.execute_kw.return_value = True
+
+        # Test GET
+        get_resp = self.client.get("/api/v1/pricelists/quotation-template")
+        self.assertEqual(get_resp.status_code, 200)
+        self.assertEqual(get_resp.json()["name"], "Sales: Price Change Notice")
+
+        # Test POST
+        post_resp = self.client.post("/api/v1/pricelists/register-quotation-template")
+        self.assertEqual(post_resp.status_code, 200)
+        self.assertTrue(post_resp.json()["success"])
+        self.assertEqual(post_resp.json()["data"]["id"], 33)
+
+    @patch("app.routers.pricelists.odoo_client")
+    def test_quote_request_template_endpoints(self, mock_odoo):
+        mock_odoo.search_read.side_effect = [
+            # 1. get quote request template
+            [{
+                "id": 34,
+                "name": "Sales: Quote Request",
+                "model": "sale.order",
+                "model_id": [519, "Sales Order"],
+                "subject": "Obaid Gases LLC Quotation",
+                "report_template_ids": [313],
+            }],
+            # 2. update_akshay_user_signature: search user
+            [{
+                "id": 7,
+                "name": "Akshay Kumar",
+                "email": "sales.obaidgases@gmail.com",
+                "partner_id": [8, "Akshay Kumar"],
+                "mobile": "+971 50 6388762",
+            }],
+            # 3. register: model lookup
+            [{"id": 519}],
+            # 4. register: report lookup
+            [{"id": 313, "name": "PDF Quote", "report_name": "sale.report_saleorder"}],
+            # 5. register: existing template lookup
+            [{"id": 34, "name": "Sales: Quote Request"}],
+            # 6. update default t10 template
+            [{"id": 10, "name": "Sales: Send Quotation", "body_html": "<p>Hello</p>"}],
+        ]
+        mock_odoo.execute_kw.return_value = True
+
+        # Test GET
+        get_resp = self.client.get("/api/v1/pricelists/quote-request-template")
+        self.assertEqual(get_resp.status_code, 200)
+        self.assertEqual(get_resp.json()["name"], "Sales: Quote Request")
+
+        # Test POST
+        post_resp = self.client.post("/api/v1/pricelists/register-quote-request-template")
+        self.assertEqual(post_resp.status_code, 200)
+        self.assertTrue(post_resp.json()["success"])
+        self.assertEqual(post_resp.json()["template"]["id"], 34)
+
+    def test_sql_recipient_db(self):
+        import tempfile
+        import os
+        from app.services.recipient_db import CustomerRecipientDB
+
+        with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as f:
+            temp_db = f.name
+
+        try:
+            db = CustomerRecipientDB(db_path=temp_db)
+            saved = db.save_recipients(
+                outstanding_id=999,
+                partner_id=888,
+                customer_name="Test Recipient Corp",
+                to_emails=["to1@corp.com", "to2@corp.com"],
+                cc_emails=["cc1@corp.com"],
+            )
+            self.assertEqual(saved["outstanding_id"], 999)
+            self.assertEqual(saved["to_emails"], ["to1@corp.com", "to2@corp.com"])
+            self.assertEqual(saved["cc_emails"], ["cc1@corp.com"])
+
+            # Verify get_recipients
+            fetched = db.get_recipients(999)
+            self.assertIsNotNone(fetched)
+            self.assertEqual(fetched["customer_name"], "Test Recipient Corp")
+            self.assertEqual(fetched["to_emails"], ["to1@corp.com", "to2@corp.com"])
+            self.assertEqual(fetched["cc_emails"], ["cc1@corp.com"])
+
+            # Verify list_all_saved_recipients
+            all_saved = db.list_all_saved_recipients()
+            self.assertEqual(len(all_saved), 1)
+            self.assertEqual(all_saved[0]["outstanding_id"], 999)
+
+            # Verify query_itemized_recipients
+            itemized_all = db.query_itemized_recipients()
+            self.assertEqual(len(itemized_all), 3)
+            itemized_to = db.query_itemized_recipients(role="to")
+            self.assertEqual(len(itemized_to), 2)
+            itemized_cc = db.query_itemized_recipients(role="cc")
+            self.assertEqual(len(itemized_cc), 1)
+            self.assertEqual(itemized_cc[0]["email"], "cc1@corp.com")
+        finally:
+            if os.path.exists(temp_db):
+                os.remove(temp_db)
+
+    @patch("app.routers.email_tracker.email_tracker_service.update_customer_emails")
+    def test_put_update_customer_emails_api(self, mock_update):
+        mock_update.return_value = {
+            "success": True,
+            "outstanding_id": 11,
+            "customer_name": "Avalon Hotel L.L.C",
+            "email": "ap1@avalon.com;ap2@avalon.com;cfo@avalon.com",
+            "to_emails": ["ap1@avalon.com", "ap2@avalon.com"],
+            "cc_emails": ["cfo@avalon.com"],
+            "sql_saved": True,
+            "odoo_saved": True,
+            "message": "Saved in SQL and Odoo",
+        }
+
+        resp = self.client.put(
+            "/api/v1/emails/11/emails",
+            json={
+                "to_emails": ["ap1@avalon.com", "ap2@avalon.com"],
+                "cc_emails": ["cfo@avalon.com"],
+            },
+        )
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertTrue(data["success"])
+        self.assertEqual(data["to_emails"], ["ap1@avalon.com", "ap2@avalon.com"])
+        self.assertEqual(data["cc_emails"], ["cfo@avalon.com"])
+
+    def test_sql_recipients_endpoints(self):
+        resp = self.client.get("/api/v1/emails/recipients/sql")
+        self.assertEqual(resp.status_code, 200)
+        self.assertIsInstance(resp.json(), list)
+
+        resp_item = self.client.get("/api/v1/emails/recipients/sql/itemized?role=to")
+        self.assertEqual(resp_item.status_code, 200)
+        self.assertIsInstance(resp_item.json(), list)
 
 
 if __name__ == "__main__":
     unittest.main()
+
+
 

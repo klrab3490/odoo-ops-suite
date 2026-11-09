@@ -82,7 +82,15 @@ class SendCustomizedStatementRequest(BaseModel):
     )
     recipient_email_override: Optional[str] = Field(
         default=None,
-        description="Override recipient email if customer has updated contact"
+        description="Legacy override for recipient email"
+    )
+    to_emails: Optional[List[str]] = Field(
+        default=None,
+        description="Explicit list of recipient email addresses for 'To'"
+    )
+    cc_emails: Optional[List[str]] = Field(
+        default=None,
+        description="Explicit list of CC email addresses"
     )
     force_send: bool = Field(
         default=True,
@@ -118,4 +126,9 @@ class RetryEmailsRequest(BaseModel):
         default=None,
         description="Date (YYYY-MM-DD) of failed emails to retry. Defaults to today."
     )
+
+
+class UpdateCustomerEmailsRequest(BaseModel):
+    to_emails: List[str] = Field(..., description="List of emails designated for 'To'")
+    cc_emails: Optional[List[str]] = Field(default=[], description="List of emails designated for 'CC'")
 

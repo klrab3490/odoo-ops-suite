@@ -18,6 +18,7 @@ import {
   flushOutgoingMailQueue,
   retryFailedEmails,
   sendCustomizedStatement,
+  updateCustomerEmails,
 } from "@/lib/api";
 import {
   Send,
@@ -36,7 +37,7 @@ import {
   LayoutGrid,
   RotateCcw,
 } from "lucide-react";
-import { parseEmailList } from "@/lib/email-utils";
+import { parseEmailList, splitToAndCc } from "@/lib/email-utils";
 import { formatAmount } from "@/lib/format";
 import { Dialog, buttonStyles } from "@/components/Dialog";
 
@@ -225,10 +226,15 @@ export default function DashboardPage() {
       const id = ids[i];
       setSendingProgress({ current: i + 1, total: count });
       try {
+        const cust = allCustomers.find((c) => c.outstanding_id === id);
+        const to = cust?.to_emails && cust.to_emails.length > 0 ? cust.to_emails : splitToAndCc(cust?.email).to;
+        const cc = cust?.to_emails && cust.to_emails.length > 0 ? (cust.cc_emails || []) : splitToAndCc(cust?.email).cc;
         await sendCustomizedStatement({
           outstanding_id: id,
           reminder_level: selectedTemplate,
           custom_note: customNote.trim() || null,
+          to_emails: to.length > 0 ? to : null,
+          cc_emails: cc.length > 0 ? cc : null,
           force_send: true,
         });
         successCount++;
@@ -288,10 +294,15 @@ export default function DashboardPage() {
   const handleRetrySingle = async (outstandingId: number) => {
     setRetryingId(outstandingId);
     try {
+      const cust = allCustomers.find((c) => c.outstanding_id === outstandingId);
+      const to = cust?.to_emails && cust.to_emails.length > 0 ? cust.to_emails : splitToAndCc(cust?.email).to;
+      const cc = cust?.to_emails && cust.to_emails.length > 0 ? (cust.cc_emails || []) : splitToAndCc(cust?.email).cc;
       await sendCustomizedStatement({
         outstanding_id: outstandingId,
         reminder_level: selectedTemplate,
         custom_note: customNote.trim() || null,
+        to_emails: to.length > 0 ? to : null,
+        cc_emails: cc.length > 0 ? cc : null,
         force_send: true,
       });
       addToast("Statement dispatched successfully to customer!", "success");
@@ -1133,6 +1144,24 @@ export default function DashboardPage() {
         template={selectedTemplate}
         customNote={customNote}
         onClose={() => setPreviewCustomerId(null)}
+        onSend={async (outstandingId, toEmails, ccEmails) => {
+          await sendCustomizedStatement({
+            outstanding_id: outstandingId,
+            reminder_level: selectedTemplate,
+            custom_note: customNote.trim() || null,
+            to_emails: toEmails,
+            cc_emails: ccEmails,
+            force_send: true,
+          });
+          addToast("Statement dispatched successfully to customer!", "success");
+          setPreviewCustomerId(null);
+          await loadData();
+        }}
+        onSaveToOdoo={async (outstandingId, toEmails, ccEmails) => {
+          await updateCustomerEmails(outstandingId, toEmails, ccEmails);
+          addToast("Recipient order and roles saved to Odoo!", "success");
+          await loadData();
+        }}
       />
 
       <Toast toasts={toasts} onDismiss={dismissToast} />

@@ -1,9 +1,15 @@
 import logging
 from typing import Optional, List, Dict, Any
-from fastapi import APIRouter, HTTPException, Query, Body
+from fastapi import APIRouter, HTTPException, Query, Body, Path
 from app.odoo.email_tracker import email_tracker_service, REMINDER_TEMPLATES
 from app.services.skip_service import skip_service
-from app.schemas.tracker import SendCustomizedStatementRequest, SkipSOARequest, SkippedAccountItem
+from app.services.recipient_db import recipient_db
+from app.schemas.tracker import (
+    SendCustomizedStatementRequest,
+    SkipSOARequest,
+    SkippedAccountItem,
+    UpdateCustomerEmailsRequest,
+)
 
 logger = logging.getLogger("api.email_tracker")
 router = APIRouter(prefix="/emails", tags=["Outstanding SOA Email Delivery & Audits"])
@@ -132,7 +138,9 @@ def send_customized_statement(
     - `reminder_level`: 'standard', 'pending_payment', 'credit_exceeded', 'urgent_payment', or 'urgent_supply_hold'
     - `custom_subject`: Optional subject line override
     - `custom_note`: Special message from Accounts to inject into the email
-    - `recipient_email_override`: Optional recipient override
+    - `recipient_email_override`: Optional legacy recipient override
+    - `to_emails`: Optional explicit list of 'To' recipients
+    - `cc_emails`: Optional explicit list of 'CC' recipients
     """
     try:
         return email_tracker_service.send_customized_statement_email(
@@ -141,6 +149,8 @@ def send_customized_statement(
             custom_subject=req.custom_subject,
             custom_note=req.custom_note,
             recipient_email_override=req.recipient_email_override,
+            to_emails=req.to_emails,
+            cc_emails=req.cc_emails,
             force_send=req.force_send,
             bypass_skip=getattr(req, "bypass_skip", False),
         )
@@ -148,6 +158,75 @@ def send_customized_statement(
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         logger.error(f"Error sending customized statement: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.put("/{outstanding_id}/emails", summary="Update Customer Emails and To/CC Order in Odoo")
+def update_customer_emails_endpoint(
+    outstanding_id: int = Path(..., description="ID in partner.outstanding"),
+    req: UpdateCustomerEmailsRequest = Body(...),
+):
+    """
+    Persist the updated recipient list and To/CC ordering directly in Odoo ERP
+    (updates both partner.outstanding and the linked res.partner record).
+    """
+    try:
+        return email_tracker_service.update_customer_emails(
+            outstanding_id=outstanding_id,
+            to_emails=req.to_emails,
+            cc_emails=req.cc_emails,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        logger.error(f"Error updating customer emails: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/recipients/sql", summary="Query All Saved Customer Recipients in SQL")
+def list_saved_recipients_sql():
+    """
+    Query the persistent SQLite database for all customer To/CC email configurations.
+    Returns customer summaries with explicit to_emails and cc_emails arrays.
+    """
+    try:
+        return recipient_db.list_all_saved_recipients()
+    except Exception as e:
+        logger.error(f"Error reading SQL recipients: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/recipients/sql/itemized", summary="Query Itemized SQL Recipient Table")
+def list_itemized_recipients_sql(
+    role: Optional[str] = Query(None, description="Optional role filter: 'to' or 'cc'"),
+):
+    """
+    Direct itemized query into the `customer_email_recipients` SQL table.
+    Shows individual recipient records with their designated role ('to' or 'cc') and sort order.
+    """
+    try:
+        return recipient_db.query_itemized_recipients(role=role)
+    except Exception as e:
+        logger.error(f"Error querying itemized SQL recipients: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/{outstanding_id}/recipients", summary="Get Customer Recipients from SQL")
+def get_customer_recipients_sql(
+    outstanding_id: int = Path(..., description="ID in partner.outstanding"),
+):
+    """
+    Retrieves the saved To and CC routing for a specific customer from the SQL database.
+    """
+    try:
+        record = recipient_db.get_recipients(outstanding_id)
+        if not record:
+            raise HTTPException(status_code=404, detail=f"No custom recipient routing saved in SQL for ID {outstanding_id}.")
+        return record
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error fetching customer SQL recipients: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 

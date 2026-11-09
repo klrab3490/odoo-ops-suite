@@ -838,6 +838,97 @@ def create_pricelist_for_partner(
         raise HTTPException(status_code=500, detail=f"Failed to create price list: {str(e)}")
 
 
+@router.post("/register-quotation-template", summary="Register Price Change Notice Email Template in Odoo")
+def register_price_change_quotation_template():
+    """
+    Registers or updates the 'Sales: Price Change Notice' template directly in Odoo's mail.template model.
+    Attaches the Quotation PDF report (sale.report_saleorder) and configures dynamic placeholders for
+    customer greeting, quotation reference, validity date, and total amount.
+    """
+    try:
+        from scripts.register_quotation_template import register_price_change_template
+        res = register_price_change_template(client=odoo_client)
+        return {
+            "success": True,
+            "message": f"Successfully {res['status']} template '{res['name']}' in Odoo.",
+            "data": res,
+        }
+    except Exception as e:
+        logger.error(f"Error registering quotation template in Odoo: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/quotation-template", summary="Get Price Change Notice Template Details from Odoo")
+def get_price_change_quotation_template():
+    """
+    Fetches the current status and configuration of the 'Sales: Price Change Notice' template in Odoo.
+    """
+    try:
+        tpls = odoo_client.search_read(
+            "mail.template",
+            domain=[("name", "=", "Sales: Price Change Notice"), ("model", "=", "sale.order")],
+            fields=["id", "name", "model", "model_id", "subject", "report_template_ids", "email_from", "partner_to", "write_date"],
+            limit=1,
+        )
+        if not tpls:
+            raise HTTPException(status_code=404, detail="Price Change Notice template not found in Odoo.")
+        return tpls[0]
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error fetching quotation template from Odoo: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/register-quote-request-template", summary="Register Quote Request Email Template & Signature in Odoo")
+def register_quote_request_email_template():
+    """
+    Registers or updates the 'Sales: Quote Request' template and sets the Akshay Kumar / Sales Department
+    signature across Odoo.
+    """
+    try:
+        from scripts.register_quote_request_template import (
+            register_quote_request_template,
+            update_akshay_user_signature,
+            update_default_quotation_template_signature,
+        )
+        user_res = update_akshay_user_signature(client=odoo_client)
+        tpl_res = register_quote_request_template(client=odoo_client)
+        def_res = update_default_quotation_template_signature(client=odoo_client)
+        return {
+            "success": True,
+            "message": f"Successfully {tpl_res['status']} template '{tpl_res['name']}' in Odoo.",
+            "template": tpl_res,
+            "user": user_res,
+            "default_template_signature": def_res,
+        }
+    except Exception as e:
+        logger.error(f"Error registering quote request template in Odoo: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/quote-request-template", summary="Get Quote Request Template Details from Odoo")
+def get_quote_request_email_template():
+    """
+    Fetches the current status and configuration of the 'Sales: Quote Request' template in Odoo.
+    """
+    try:
+        tpls = odoo_client.search_read(
+            "mail.template",
+            domain=[("name", "=", "Sales: Quote Request"), ("model", "=", "sale.order")],
+            fields=["id", "name", "model", "model_id", "subject", "report_template_ids", "email_from", "partner_to", "write_date"],
+            limit=1,
+        )
+        if not tpls:
+            raise HTTPException(status_code=404, detail="Quote Request template not found in Odoo.")
+        return tpls[0]
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error fetching quote request template from Odoo: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 @router.get("/{pricelist_id}", response_model=PricelistDetailResponse, summary="Get Price List Details, Items & Partner")
 def get_pricelist_detail(
     pricelist_id: int = Path(..., description="Odoo product.pricelist ID"),
@@ -1781,4 +1872,6 @@ def compare_partner_invoices(
     except Exception as e:
         logger.error(f"Error auditing partner {partner_id} invoices: {e}")
         raise HTTPException(status_code=500, detail=f"Failed to audit customer invoice prices: {str(e)}")
+
+
 

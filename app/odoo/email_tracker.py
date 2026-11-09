@@ -1,9 +1,10 @@
 import logging
 import re
 from datetime import date, datetime
-from typing import List, Optional, Dict, Any, Literal
+from typing import List, Optional, Dict, Any, Literal, Union
 from app.odoo.client import OdooClient, odoo_client
 from app.services.skip_service import skip_service
+from app.services.recipient_db import recipient_db
 
 logger = logging.getLogger("odoo.email_tracker")
 
@@ -14,6 +15,30 @@ def _same_email_set(a: Optional[str], b: Optional[str]) -> bool:
         return {e.strip().lower() for e in re.split(r"[;,\s]+", value or "") if "@" in e}
     left, right = split(a), split(b)
     return bool(left) and left == right
+
+
+def _parse_email_list(val: Any) -> List[str]:
+    """Parse comma/semicolon/newline-delimited string or list into a deduplicated list of clean emails."""
+    if not val:
+        return []
+    raw = []
+    if isinstance(val, (list, tuple, set)):
+        for item in val:
+            if isinstance(item, str):
+                raw.extend(re.split(r"[;,\n\r]+", item))
+    elif isinstance(val, str):
+        raw = re.split(r"[;,\n\r]+", val)
+    else:
+        raw = [str(val)]
+
+    seen = set()
+    cleaned = []
+    for e in raw:
+        em = e.strip()
+        if "@" in em and em.lower() not in seen:
+            seen.add(em.lower())
+            cleaned.append(em)
+    return cleaned
 
 # Pre-defined email templates tailored to credit delay levels
 REMINDER_TEMPLATES = {
@@ -189,12 +214,32 @@ class EmailTrackerService:
         current_list: List[Dict[str, Any]] = []
         skipped_list: List[Dict[str, Any]] = []
 
+        # Batch load saved SQL recipient routing
+        saved_sql_recipients: Dict[int, Dict[str, Any]] = {}
+        try:
+            for item in recipient_db.list_all_saved_recipients():
+                saved_sql_recipients[item["outstanding_id"]] = item
+        except Exception as se:
+            logger.warning(f"Could not load saved SQL recipient routing: {se}")
+
         for r in recs:
             rid = r["id"]
             cust_msgs = msgs_by_res.get(rid, [])
             latest_ever = cust_msgs[0] if cust_msgs else None
             partner_ref_id = r["partner_id"][0] if r.get("partner_id") else None
             followup_email = r.get("followup_email")
+
+            # Resolve To and CC emails from SQL if saved, else default auto-split
+            sql_item = saved_sql_recipients.get(rid)
+            if sql_item:
+                cust_to_emails = sql_item["to_emails"]
+                cust_cc_emails = sql_item["cc_emails"]
+                has_custom_routing = True
+            else:
+                raw_list = _parse_email_list(r.get("email"))
+                cust_to_emails = [raw_list[0]] if raw_list else []
+                cust_cc_emails = raw_list[1:] if len(raw_list) > 1 else []
+                has_custom_routing = False
 
             original_amt = float(r.get("original_amount") or 0.0)
             outstanding_amt = float(r.get("outstanding_amount") or 0.0)
@@ -214,6 +259,9 @@ class EmailTrackerService:
                     "partner_id": partner_ref_id,
                     "customer_name": r["name"],
                     "email": r["email"] or None,
+                    "to_emails": cust_to_emails,
+                    "cc_emails": cust_cc_emails,
+                    "has_custom_routing": has_custom_routing,
                     "original_amount": round(original_amt, 2),
                     "outstanding_balance": round(outstanding_amt, 2),
                     "overdue_amount": round(overdue_amt, 2),
@@ -296,6 +344,9 @@ class EmailTrackerService:
                         "partner_id": r["partner_id"][0] if r.get("partner_id") else None,
                         "customer_name": r["name"],
                         "email": r["email"] or None,
+                        "to_emails": cust_to_emails,
+                        "cc_emails": cust_cc_emails,
+                        "has_custom_routing": has_custom_routing,
                         "original_amount": round(original_amt, 2),
                         "outstanding_balance": round(outstanding_amt, 2),
                         "overdue_amount": round(overdue_amt, 2),
@@ -319,6 +370,9 @@ class EmailTrackerService:
                         "partner_id": r["partner_id"][0] if r.get("partner_id") else None,
                         "customer_name": r["name"],
                         "email": r["email"] or None,
+                        "to_emails": cust_to_emails,
+                        "cc_emails": cust_cc_emails,
+                        "has_custom_routing": has_custom_routing,
                         "original_amount": round(original_amt, 2),
                         "outstanding_balance": round(outstanding_amt, 2),
                         "overdue_amount": round(overdue_amt, 2),
@@ -352,6 +406,9 @@ class EmailTrackerService:
                     "partner_id": r["partner_id"][0] if r.get("partner_id") else None,
                     "customer_name": r["name"],
                     "email": r["email"],
+                    "to_emails": cust_to_emails,
+                    "cc_emails": cust_cc_emails,
+                    "has_custom_routing": has_custom_routing,
                     "original_amount": round(original_amt, 2),
                     "outstanding_balance": round(outstanding_amt, 2),
                     "overdue_amount": round(overdue_amt, 2),
@@ -502,12 +559,15 @@ class EmailTrackerService:
         custom_subject: Optional[str] = None,
         custom_note: Optional[str] = None,
         recipient_email_override: Optional[str] = None,
+        to_emails: Optional[Union[List[str], str]] = None,
+        cc_emails: Optional[Union[List[str], str]] = None,
         force_send: bool = True,
         bypass_skip: bool = False,
     ) -> Dict[str, Any]:
         """
         Send a customized Statement of Account email to a customer with an updated body
         matching their credit delay severity.
+        Supports multiple 'To' and multiple 'CC' recipients.
         Uses Odoo 18's mail.template.send_mail which natively attaches Report 627 (PDF)
         and sends via Odoo's SMTP mail server.
         """
@@ -535,9 +595,56 @@ class EmailTrackerService:
                 f"Account '{rec['name']}' (#{outstanding_id}) is configured to skip SOA. Email dispatch was prevented."
             )
 
-        recipient = recipient_email_override or rec.get("email")
-        if not recipient:
+        # Resolve To and CC lists
+        to_list: List[str] = []
+        cc_list: List[str] = []
+
+        if to_emails:
+            to_list = _parse_email_list(to_emails)
+        elif recipient_email_override:
+            to_list = _parse_email_list(recipient_email_override)
+        else:
+            # Check SQL database for saved customer routing preference
+            saved_sql = recipient_db.get_recipients(outstanding_id)
+            if saved_sql and saved_sql.get("to_emails"):
+                to_list = saved_sql["to_emails"]
+                if cc_emails is None:
+                    cc_list = saved_sql.get("cc_emails", [])
+            else:
+                raw_emails = _parse_email_list(rec.get("email"))
+                if cc_emails is not None:
+                    # CC was explicitly supplied, so existing raw_emails stay in To
+                    to_list = raw_emails
+                else:
+                    # Smart auto-split by default: 1st email -> To, remaining -> CC
+                    to_list = [raw_emails[0]] if raw_emails else []
+                    cc_list = raw_emails[1:] if len(raw_emails) > 1 else []
+
+        if cc_emails is not None:
+            cc_list = _parse_email_list(cc_emails)
+
+        # Deduplicate CC so no email is both in To and CC
+        to_lower = {e.lower() for e in to_list}
+        cc_list = [e for e in cc_list if e.lower() not in to_lower]
+
+        if not to_list:
             raise ValueError(f"No recipient email found for {rec['name']} (ID {outstanding_id}).")
+
+        # Persist to SQL if explicit To or CC was specified for this dispatch
+        if to_emails or cc_emails is not None:
+            try:
+                recipient_db.save_recipients(
+                    outstanding_id=outstanding_id,
+                    partner_id=partner_ref_id,
+                    customer_name=rec["name"],
+                    to_emails=to_list,
+                    cc_emails=cc_list,
+                )
+            except Exception as se:
+                logger.warning(f"Could not persist recipient routing to SQL: {se}")
+
+        to_str = ", ".join(to_list)
+        cc_str = ", ".join(cc_list) if cc_list else False
 
         # 2. Determine subject & template
         if reminder_level in ("urgent", "urgent_payment_reminder"):
@@ -566,7 +673,6 @@ class EmailTrackerService:
         # - It wraps the email in mail.mail_notification_light (white card with Obaid Gases logo)
         # - auto_delete: False preserves the email in Odoo's mail records and partner chatter
         # - It returns the integer mail_id (preventing XML-RPC None-marshaling faults)
-        # 3. Render body_html matching Template 25 with customer's resolved name
         body_html = self.render_customized_html_body(
             partner_name=rec["name"],
             outstanding_amount=rec["outstanding_amount"],
@@ -578,29 +684,15 @@ class EmailTrackerService:
             "subject": subject,
             "body_html": body_html,
             "reply_to": "finance@obaidgases.com",
+            "email_to": to_str,
+            "email_cc": cc_str,
+            "recipient_ids": [(5, 0, 0)],
             "auto_delete": False,
         }
 
-        # Address the customer exactly once. Odoo sends one copy to `email_to` and another
-        # to every partner in `recipient_ids`, so setting both (or leaving template 25's
-        # partner_to in place) delivers duplicate emails. Prefer the partner when its email
-        # matches, since that keeps per-recipient mail.notification tracking for the audit.
-        partner_ref_id = rec["partner_id"][0] if rec.get("partner_id") else None
-        partner_email = None
-        if partner_ref_id:
-            partners = self.odoo.search_read("res.partner", [("id", "=", partner_ref_id)], ["email"], limit=1)
-            partner_email = partners[0].get("email") if partners else None
-
-        if partner_ref_id and _same_email_set(partner_email, recipient):
-            email_values["email_to"] = False
-            email_values["recipient_ids"] = [(6, 0, [partner_ref_id])]
-        else:
-            email_values["email_to"] = recipient
-            email_values["recipient_ids"] = [(5, 0, 0)]
-
         logger.info(
             f"Sending SOA email for '{rec['name']}' (Outstanding ID: {outstanding_id}) "
-            f"to {recipient} using template ID {template_id}..."
+            f"To: [{to_str}] | CC: [{cc_str or 'None'}] using template ID {template_id}..."
         )
 
         mail_id = self.odoo.execute_kw(
@@ -613,16 +705,22 @@ class EmailTrackerService:
             }
         )
 
+        recipient_summary = to_str
+        if cc_str:
+            recipient_summary += f" (CC: {cc_str})"
+
         return {
             "status": "sent",
             "outstanding_id": outstanding_id,
             "customer_name": rec["name"],
-            "recipient_email": recipient,
+            "recipient_email": to_str,
+            "to_emails": to_list,
+            "cc_emails": cc_list,
             "mail_id": mail_id,
             "subject": subject,
             "reminder_level": reminder_level,
             "outstanding_balance": rec["outstanding_amount"],
-            "message": f"Successfully sent customized {reminder_level} statement to {rec['name']} ({recipient}).",
+            "message": f"Successfully sent customized {reminder_level} statement to {rec['name']} ({recipient_summary}).",
         }
 
     def register_odoo_mail_templates(self) -> Dict[str, Any]:
@@ -695,6 +793,106 @@ class EmailTrackerService:
                 self.odoo.execute_kw("mail.mail", "send", [ids])
                 return {"success": True, "message": f"Directly sent {len(ids)} outgoing emails."}
             return {"success": True, "message": "No outgoing emails pending in queue."}
+
+    def update_customer_emails(
+        self,
+        outstanding_id: int,
+        to_emails: List[str],
+        cc_emails: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
+        """
+        Updates the stored email string in Odoo (partner.outstanding and res.partner)
+        preserving the specified order (To emails first, followed by CC emails).
+        """
+        recs = self.odoo.search_read(
+            "partner.outstanding",
+            domain=[("id", "=", outstanding_id)],
+            fields=["id", "name", "partner_id", "email"],
+            limit=1,
+        )
+        if not recs:
+            raise ValueError(f"partner.outstanding ID {outstanding_id} not found.")
+
+        rec = recs[0]
+        cleaned_to = _parse_email_list(to_emails)
+        cleaned_cc = _parse_email_list(cc_emails or [])
+        to_lower = {e.lower() for e in cleaned_to}
+        cleaned_cc = [e for e in cleaned_cc if e.lower() not in to_lower]
+
+        all_ordered = cleaned_to + cleaned_cc
+        combined_email_str = ";".join(all_ordered)
+        partner_ref_id = rec["partner_id"][0] if rec.get("partner_id") else None
+
+        # 1. Save in SQL database (SQLite)
+        sql_record = recipient_db.save_recipients(
+            outstanding_id=outstanding_id,
+            partner_id=partner_ref_id,
+            customer_name=rec["name"],
+            to_emails=cleaned_to,
+            cc_emails=cleaned_cc,
+        )
+
+        # 2. Update partner.outstanding in Odoo
+        self.odoo.execute_kw(
+            "partner.outstanding",
+            "write",
+            [[outstanding_id], {"email": combined_email_str}],
+        )
+
+        # 3. Update linked res.partner in Odoo if available
+        if partner_ref_id:
+            try:
+                self.odoo.execute_kw(
+                    "res.partner",
+                    "write",
+                    [[partner_ref_id], {"email": combined_email_str}],
+                )
+            except Exception as e:
+                logger.warning(f"Could not update res.partner #{partner_ref_id} email: {e}")
+
+        # 4. Post internal audit note in Odoo Chatter
+        chatter_msg = (
+            f"<p><strong>SOA Email Routing Configured:</strong><br/>"
+            f"<b>TO ({len(cleaned_to)}):</b> {', '.join(cleaned_to) if cleaned_to else 'None'}<br/>"
+            f"<b>CC ({len(cleaned_cc)}):</b> {', '.join(cleaned_cc) if cleaned_cc else 'None'}</p>"
+        )
+        try:
+            self.odoo.execute_kw(
+                "partner.outstanding",
+                "message_post",
+                [outstanding_id],
+                {"body": chatter_msg, "message_type": "comment", "subtype_xmlid": "mail.mt_note"},
+            )
+        except Exception as e:
+            logger.warning(f"Could not post chatter note on partner.outstanding: {e}")
+
+        if partner_ref_id:
+            try:
+                self.odoo.execute_kw(
+                    "res.partner",
+                    "message_post",
+                    [partner_ref_id],
+                    {"body": chatter_msg, "message_type": "comment", "subtype_xmlid": "mail.mt_note"},
+                )
+            except Exception as e:
+                logger.warning(f"Could not post chatter note on res.partner: {e}")
+
+        logger.info(
+            f"Updated emails in SQL and Odoo for '{rec['name']}' (Outstanding ID: {outstanding_id}): "
+            f"To: [{', '.join(cleaned_to)}] | CC: [{', '.join(cleaned_cc)}]"
+        )
+
+        return {
+            "success": True,
+            "outstanding_id": outstanding_id,
+            "customer_name": rec["name"],
+            "email": combined_email_str,
+            "to_emails": cleaned_to,
+            "cc_emails": cleaned_cc,
+            "sql_saved": True,
+            "odoo_saved": True,
+            "message": f"Saved in SQL and Odoo for {rec['name']} ({len(cleaned_to)} To, {len(cleaned_cc)} CC).",
+        }
 
     def get_customer_outstanding_lines(self, outstanding_id: int) -> Dict[str, Any]:
         """

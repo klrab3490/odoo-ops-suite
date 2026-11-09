@@ -33,6 +33,19 @@ export function CustomerCard({
   const canSelect = hasEmail && !isSkipped;
   const invoiceCount = customer.invoice_count ?? customer.invoices_count ?? 0;
 
+  const routedList = React.useMemo(() => {
+    if (customer.to_emails && customer.to_emails.length > 0) {
+      return [
+        ...customer.to_emails.map((e) => ({ email: e, role: "to" as const })),
+        ...(customer.cc_emails || []).map((e) => ({ email: e, role: "cc" as const })),
+      ];
+    }
+    return emails.map((em, idx) => ({
+      email: em,
+      role: idx === 0 ? ("to" as const) : ("cc" as const),
+    }));
+  }, [customer.to_emails, customer.cc_emails, emails]);
+
   const handleCopyEmails = (e: React.MouseEvent) => {
     e.stopPropagation();
     if (!hasEmail) return;
@@ -137,6 +150,11 @@ export function CustomerCard({
             <Mail className="w-3.5 h-3.5 text-slate-400" />
             Recipients
             <span className="text-slate-400 tabular">{emails.length}</span>
+            {customer.has_custom_routing && (
+              <span className="text-[10px] px-1 py-0.2 rounded bg-emerald-50 text-emerald-700 font-mono font-medium border border-emerald-200">
+                SQL
+              </span>
+            )}
           </span>
           {hasEmail && (
             <button
@@ -168,12 +186,23 @@ export function CustomerCard({
         ) : (
           <ul
             onClick={(e) => e.stopPropagation()}
-            className="scroll-quiet max-h-28 overflow-y-auto space-y-0.5 cursor-text font-mono text-[11.5px] text-slate-700"
+            className="scroll-quiet max-h-28 overflow-y-auto space-y-1 cursor-text font-mono text-[11.5px] text-slate-700"
           >
-            {emails.map((em, idx) => (
-              <li key={idx} className="break-all leading-relaxed">
-                {em}
-                <span className="text-teal-600">;</span>
+            {routedList.map((item, idx) => (
+              <li key={idx} className="break-all leading-relaxed flex items-center gap-1.5">
+                {routedList.length > 1 && (
+                  <span
+                    className={`inline-block px-1 py-0.2 rounded text-[9.5px] font-sans font-bold uppercase tracking-wider flex-shrink-0 ${
+                      item.role === "to" ? "bg-sky-100 text-sky-800" : "bg-purple-100 text-purple-800"
+                    }`}
+                  >
+                    {item.role === "to" ? "To" : "Cc"}
+                  </span>
+                )}
+                <span className="truncate" title={item.email}>
+                  {item.email}
+                  <span className="text-teal-600">;</span>
+                </span>
               </li>
             ))}
           </ul>

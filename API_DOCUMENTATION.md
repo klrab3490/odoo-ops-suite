@@ -300,7 +300,9 @@ Dispatches a customized Statement of Account email with attached PDF and logs th
 | `reminder_level` | `string` | No | `"standard"`, `"pending_payment"`, `"credit_exceeded"`, `"urgent_payment"`, or `"urgent_supply_hold"` (default: `"credit_exceeded"`) |
 | `custom_note` | `string` | No | Optional special instruction injected into email body |
 | `custom_subject` | `string` | No | Subject line override |
-| `recipient_email_override` | `string` | No | Override recipient email address |
+| `recipient_email_override` | `string` | No | Legacy recipient email override (single string) |
+| `to_emails` | `array of strings` | No | Explicit list of recipient email addresses for `To` |
+| `cc_emails` | `array of strings` | No | Explicit list of recipient email addresses for `Cc` |
 | `force_send` | `boolean` | No | If `true`, dispatches immediately without waiting for cron (default: `true`) |
 | `bypass_skip` | `boolean` | No | If `true`, overrides protection for accounts configured to skip SOA (default: `false`) |
 
@@ -330,7 +332,80 @@ curl -X POST "http://localhost:9000/api/v1/emails/send-customized-statement" \
 
 ---
 
-### 3.4 Skipped Accounts & Exclusions (Skip SOA)
+### 3.4 Recipient Routing & SQL Persistence (To / CC Split)
+
+To satisfy enterprise customer requirements where statements must be addressed to primary contacts in **`To`** and financial controllers/management in **`Cc`**, the system provides persistent recipient routing stored in SQLite (`app/data/customer_recipients.db`) and synchronized to Odoo (`res.partner` and `partner.outstanding`).
+
+#### `PUT /api/v1/emails/{outstanding_id}/emails`
+Updates recipient routing for a customer, saving it into SQLite, updating both `partner.outstanding` and `res.partner` in Odoo, and logging an internal audit note in Odoo Chatter.
+
+**Request Body (`application/json`):**
+| Field | Type | Required | Description |
+| :--- | :--- | :--- | :--- |
+| `to_emails` | `array of strings` | Yes | List of emails designated as primary `To` recipients |
+| `cc_emails` | `array of strings` | No | List of emails designated as `Cc` recipients |
+
+**Sample Request:**
+```bash
+curl -X PUT "http://localhost:9000/api/v1/emails/11/emails" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "to_emails": ["ap1@avalon.com", "ap2@avalon.com"],
+    "cc_emails": ["cfo@avalon.com", "manager@avalon.com"]
+  }'
+```
+
+**Sample Response (`200 OK`):**
+```json
+{
+  "success": true,
+  "outstanding_id": 11,
+  "customer_name": "Avalon Hotel L.L.C",
+  "email": "ap1@avalon.com;ap2@avalon.com;cfo@avalon.com;manager@avalon.com",
+  "to_emails": ["ap1@avalon.com", "ap2@avalon.com"],
+  "cc_emails": ["cfo@avalon.com", "manager@avalon.com"],
+  "sql_saved": true,
+  "odoo_saved": true,
+  "message": "Saved in SQL and Odoo for Avalon Hotel L.L.C (2 To, 2 CC)."
+}
+```
+
+#### `GET /api/v1/emails/recipients/sql`
+Lists all customers with custom To/CC routing saved in the SQL database.
+
+**Sample Response (`200 OK`):**
+```json
+[
+  {
+    "outstanding_id": 11,
+    "partner_id": 209,
+    "customer_name": "Avalon Hotel L.L.C",
+    "to_emails": ["ap1@avalon.com", "ap2@avalon.com"],
+    "cc_emails": ["cfo@avalon.com", "manager@avalon.com"],
+    "updated_at": "2026-11-08T15:20:00"
+  }
+]
+```
+
+#### `GET /api/v1/emails/recipients/sql/itemized`
+Queries the itemized `customer_email_recipients` SQL table, returning each recipient email as its own row with designated role (`to` or `cc`), sort order, and timestamps.
+
+**Query Parameters:**
+| Parameter | Type | Required | Description |
+| :--- | :--- | :--- | :--- |
+| `role` | `string` | No | Filter by role: `'to'` or `'cc'` |
+
+**Sample Request:**
+```bash
+curl -X GET "http://localhost:9000/api/v1/emails/recipients/sql/itemized?role=to"
+```
+
+#### `GET /api/v1/emails/{outstanding_id}/recipients`
+Retrieves the saved To/CC recipient configuration for a single customer from SQLite.
+
+---
+
+### 3.5 Skipped Accounts & Exclusions (Skip SOA)
 
 Accounts can be marked to skip automated SOA delivery either by unchecking **Send Email** (`followup_email=False`) on `partner.outstanding` in Odoo or via the persistent skip registry (`app/data/skipped_accounts.json`).
 
@@ -371,7 +446,7 @@ Toggle or set skip status for an account. Updates Odoo's `followup_email` field 
 
 ---
 
-### 3.5 Queue & Failure Operations
+### 3.6 Queue & Failure Operations
 
 #### `POST /api/v1/emails/flush-queue`
 Forces Odoo to immediately process and dispatch all queued outgoing emails (`state='outgoing'`).
@@ -411,7 +486,7 @@ curl -X POST "http://localhost:9000/api/v1/emails/retry-failed"
 
 ---
 
-### 3.5 Company Profile Management
+### 3.7 Company Profile Management
 
 #### `GET /api/v1/companies`
 Retrieve all companies configured in Odoo with full details (name, email, phone, mobile, website, TRN/VAT, company registry, address, currency).
@@ -436,7 +511,20 @@ Update company profile fields in Odoo (name, email, phone, mobile, website, vat,
 
 ---
 
-### 3.6 Price List & Pricing Rules Management
+### 3.8 Price List & Pricing Rules Management
+
+#### `GET /api/v1/pricelists/quotation-template`
+Fetch the current configuration and status of the **Sales: Price Change Notice** email template in Odoo.
+
+#### `POST /api/v1/pricelists/register-quotation-template`
+Permanently registers or updates the **Sales: Price Change Notice** email template in Odoo (`mail.template` model for `sale.order`). Natively attaches the Quotation PDF report (`sale.report_saleorder`, ID 313) so that salespeople can send formal price change notices with attached quotations in one click from Odoo Sales.
+
+#### `GET /api/v1/pricelists/quote-request-template`
+Fetch the current configuration and status of the **Sales: Quote Request** email template in Odoo.
+
+#### `POST /api/v1/pricelists/register-quote-request-template`
+Permanently registers or updates the **Sales: Quote Request** email template in Odoo (`mail.template` model for `sale.order`) and sets the **Akshay Kumar / Sales Department** signature and mobile (`+971 50 638 8772`) across Odoo user records (`res.users`), partner records (`res.partner`), and quotation template fallbacks. Natively attaches the Quotation PDF report (`sale.report_saleorder`, ID 313).
+
 
 #### `GET /api/v1/pricelists`
 Retrieve all customer price lists with their active status, currency, and count of configured pricing rules.
@@ -519,7 +607,7 @@ Compares all recent invoices for a specific customer against their assigned pric
 
 ---
 
-### 3.7 System Health & Odoo Connection
+### 3.9 System Health & Odoo Connection
 
 #### `GET /api/v1/health`
 Checks whether the API server is up and XML-RPC connection to Odoo ERP is operational.
@@ -589,11 +677,14 @@ export const OdooSOAClient = {
   // 4. Send customized statement
   sendStatement: (payload: {
     outstanding_id: number;
-    reminder_level?: "standard" | "credit_exceeded" | "urgent_supply_hold";
+    reminder_level?: "standard" | "pending_payment" | "credit_exceeded" | "urgent_payment" | "urgent_supply_hold";
     custom_note?: string;
     custom_subject?: string;
     recipient_email_override?: string;
+    to_emails?: string[];
+    cc_emails?: string[];
     force_send?: boolean;
+    bypass_skip?: boolean;
   }) => {
     return request<any>("/emails/send-customized-statement", {
       method: "POST",
@@ -601,17 +692,30 @@ export const OdooSOAClient = {
     });
   },
 
-  // 5. Flush outgoing mail queue
+  // 5. Update To/CC recipients in SQL and Odoo
+  updateCustomerEmails: (outstandingId: number, toEmails: string[], ccEmails: string[] = []) => {
+    return request<any>(`/emails/${outstandingId}/emails`, {
+      method: "PUT",
+      body: JSON.stringify({ to_emails: toEmails, cc_emails: ccEmails }),
+    });
+  },
+
+  // 6. Get all saved SQL recipient routings
+  getSavedRecipients: () => {
+    return request<any[]>("/emails/recipients/sql");
+  },
+
+  // 7. Flush outgoing mail queue
   flushQueue: () => {
     return request<any>("/emails/flush-queue", { method: "POST" });
   },
 
-  // 6. Retry failed emails
+  // 8. Retry failed emails
   retryFailed: () => {
     return request<any>("/emails/retry-failed", { method: "POST" });
   },
 
-  // 7. Check backend health
+  // 9. Check backend health
   checkHealth: () => {
     return request<any>("/health");
   },

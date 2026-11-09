@@ -101,6 +101,14 @@ retry-failed: ## Retry sending all failed emails in Odoo
 flush-queue: ## Flush Odoo outgoing mail queue immediately
 	@curl -s -X POST http://localhost:$(PORT)/api/v1/emails/flush-queue | python3 -m json.tool
 
+register-price-change-template: ## Register or update Sales Price Change Notice email template in Odoo
+	@$(PYTHON) scripts/register_quotation_template.py
+
+register-quote-request-template: ## Register or update Sales Quote Request email template & signature in Odoo
+	@$(PYTHON) scripts/register_quote_request_template.py
+
+
+
 # ------------------------------------------------------------------------------
 # Docker Commands (UV powered, supports custom PORT e.g. make docker-up PORT=9000)
 # ------------------------------------------------------------------------------

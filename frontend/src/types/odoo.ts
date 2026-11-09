@@ -3,6 +3,9 @@ export interface CustomerAuditItem {
   partner_id: number;
   customer_name: string;
   email: string | null;
+  to_emails?: string[];
+  cc_emails?: string[];
+  has_custom_routing?: boolean;
   outstanding_balance: number;
   overdue_amount: number;
   due_amount?: number;

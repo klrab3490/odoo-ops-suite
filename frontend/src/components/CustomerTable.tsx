@@ -425,10 +425,27 @@ export function CustomerTable({
                             </span>
                           ) : (
                             <div className="max-w-xs space-y-0.5">
-                              {emails.map((em, i) => (
-                                <div key={i} className="truncate">
-                                  {em}
-                                  <span className="text-teal-600">;</span>
+                              {(c.to_emails && c.to_emails.length > 0
+                                ? [
+                                    ...c.to_emails.map((e) => ({ email: e, role: "to" as const })),
+                                    ...(c.cc_emails || []).map((e) => ({ email: e, role: "cc" as const })),
+                                  ]
+                                : emails.map((em, i) => ({ email: em, role: i === 0 ? ("to" as const) : ("cc" as const) }))
+                              ).map((item, i) => (
+                                <div key={i} className="truncate flex items-center gap-1.5">
+                                  {emails.length > 1 && (
+                                    <span
+                                      className={`inline-block px-1 py-0.2 rounded text-[9px] font-sans font-bold uppercase tracking-wider flex-shrink-0 ${
+                                        item.role === "to" ? "bg-sky-100 text-sky-800" : "bg-purple-100 text-purple-800"
+                                      }`}
+                                    >
+                                      {item.role === "to" ? "To" : "Cc"}
+                                    </span>
+                                  )}
+                                  <span className="truncate" title={item.email}>
+                                    {item.email}
+                                    <span className="text-teal-600">;</span>
+                                  </span>
                                 </div>
                               ))}
                             </div>
