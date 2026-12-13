@@ -29,7 +29,22 @@ export function CustomerCard({
   const hasEmail = emails.length > 0;
   const isOverdue = (customer.overdue_amount || 0) > 0;
   const state = getDeliveryState(customer, hasEmail);
+  const isSkipped = state === "skipped" || customer.status === "skipped" || Boolean(customer.is_skipped);
+  const canSelect = hasEmail && !isSkipped;
   const invoiceCount = customer.invoice_count ?? customer.invoices_count ?? 0;
+
+  const routedList = React.useMemo(() => {
+    if (customer.to_emails && customer.to_emails.length > 0) {
+      return [
+        ...customer.to_emails.map((e) => ({ email: e, role: "to" as const })),
+        ...(customer.cc_emails || []).map((e) => ({ email: e, role: "cc" as const })),
+      ];
+    }
+    return emails.map((em, idx) => ({
+      email: em,
+      role: idx === 0 ? ("to" as const) : ("cc" as const),
+    }));
+  }, [customer.to_emails, customer.cc_emails, emails]);
 
   const handleCopyEmails = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -41,17 +56,19 @@ export function CustomerCard({
   };
 
   const toggle = () => {
-    if (hasEmail) onToggle(customer.outstanding_id);
+    if (canSelect) onToggle(customer.outstanding_id);
   };
 
   return (
     <article
       onClick={toggle}
       className={`group relative rounded-xl p-4 flex flex-col transition-all duration-200 ${
-        hasEmail ? "cursor-pointer" : "cursor-not-allowed"
+        canSelect ? "cursor-pointer" : "cursor-default"
       } ${
         isSelected
           ? "bg-teal-50/40 ring-2 ring-teal-600 shadow-[0_4px_16px_-6px_rgb(13_148_136/0.35)]"
+          : isSkipped
+          ? "bg-purple-50/20 ring-1 ring-purple-200/80 shadow-[0_1px_2px_rgb(15_23_42/0.04)]"
           : "bg-white ring-1 ring-slate-200/90 shadow-[0_1px_2px_rgb(15_23_42/0.04)] hover:ring-slate-300 hover:shadow-[0_6px_20px_-8px_rgb(15_23_42/0.18)] hover:-translate-y-px"
       }`}
     >
@@ -60,7 +77,8 @@ export function CustomerCard({
         <input
           type="checkbox"
           checked={isSelected}
-          disabled={!hasEmail}
+          disabled={!canSelect}
+          title={isSkipped ? "SOA skipped for this account" : !hasEmail ? "Missing email in Odoo" : undefined}
           aria-label={`Select ${customer.customer_name}`}
           onClick={(e) => e.stopPropagation()}
           onChange={(e) => {
@@ -81,7 +99,12 @@ export function CustomerCard({
       </div>
 
       {/* Reason / last sent */}
-      {customer.is_delivered && customer.last_email_date ? (
+      {isSkipped ? (
+        <p className="mt-2.5 flex items-center gap-1.5 text-[12px] text-purple-700 font-medium" title={customer.reason || "SOA skipped for this account"}>
+          <Clock className="w-3.5 h-3.5 flex-shrink-0 opacity-70" />
+          <span className="truncate">{customer.reason || "SOA skipped for this account"}</span>
+        </p>
+      ) : customer.is_delivered && customer.last_email_date ? (
         <p className="mt-2.5 flex items-center gap-1.5 text-[12px] text-emerald-700">
           <CheckCircle2 className="w-3.5 h-3.5 flex-shrink-0" />
           <span className="truncate">Sent {customer.last_email_date.split(" ")[0]}</span>
@@ -120,6 +143,38 @@ export function CustomerCard({
         </div>
       </div>
 
+      {/* Credit limit & payment terms */}
+      <div className="mt-2 grid grid-cols-2 gap-3 rounded-lg bg-slate-50/70 ring-1 ring-inset ring-slate-100 px-3 py-2">
+        <div className="min-w-0">
+          <div className="text-[10.5px] text-slate-500 truncate">Credit limit</div>
+          {customer.credit_limit && customer.credit_limit > 0 ? (
+            <div
+              className={`mt-0.5 text-[12px] font-semibold tabular truncate ${
+                customer.outstanding_balance > customer.credit_limit ? "text-rose-700" : "text-slate-800"
+              }`}
+              title={`AED ${formatAmount(customer.credit_limit)}${
+                customer.outstanding_balance > customer.credit_limit ? " (Over limit)" : ""
+              }`}
+            >
+              AED {formatAmount(customer.credit_limit)}
+            </div>
+          ) : (
+            <div className="mt-0.5 text-[12px] text-slate-400 truncate">Not set</div>
+          )}
+        </div>
+        <div className="min-w-0 border-l border-slate-200/70 pl-3">
+          <div className="text-[10.5px] text-slate-500 truncate">Payment terms</div>
+          <div
+            className={`mt-0.5 text-[12px] truncate ${
+              customer.payment_terms ? "font-medium text-slate-800" : "text-slate-400"
+            }`}
+            title={customer.payment_terms || "Not set"}
+          >
+            {customer.payment_terms || "Not set"}
+          </div>
+        </div>
+      </div>
+
       {/* Recipients */}
       <div className="mt-3 flex-1">
         <div className="flex items-center justify-between mb-1">
@@ -127,6 +182,11 @@ export function CustomerCard({
             <Mail className="w-3.5 h-3.5 text-slate-400" />
             Recipients
             <span className="text-slate-400 tabular">{emails.length}</span>
+            {customer.has_custom_routing && (
+              <span className="text-[10px] px-1 py-0.2 rounded bg-emerald-50 text-emerald-700 font-mono font-medium border border-emerald-200">
+                SQL
+              </span>
+            )}
           </span>
           {hasEmail && (
             <button
@@ -158,12 +218,23 @@ export function CustomerCard({
         ) : (
           <ul
             onClick={(e) => e.stopPropagation()}
-            className="scroll-quiet max-h-28 overflow-y-auto space-y-0.5 cursor-text font-mono text-[11.5px] text-slate-700"
+            className="scroll-quiet max-h-28 overflow-y-auto space-y-1 cursor-text font-mono text-[11.5px] text-slate-700"
           >
-            {emails.map((em, idx) => (
-              <li key={idx} className="break-all leading-relaxed">
-                {em}
-                <span className="text-teal-600">;</span>
+            {routedList.map((item, idx) => (
+              <li key={idx} className="break-all leading-relaxed flex items-center gap-1.5">
+                {routedList.length > 1 && (
+                  <span
+                    className={`inline-block px-1 py-0.2 rounded text-[9.5px] font-sans font-bold uppercase tracking-wider flex-shrink-0 ${
+                      item.role === "to" ? "bg-sky-100 text-sky-800" : "bg-purple-100 text-purple-800"
+                    }`}
+                  >
+                    {item.role === "to" ? "To" : "Cc"}
+                  </span>
+                )}
+                <span className="truncate" title={item.email}>
+                  {item.email}
+                  <span className="text-teal-600">;</span>
+                </span>
               </li>
             ))}
           </ul>

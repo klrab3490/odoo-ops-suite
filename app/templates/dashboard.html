@@ -303,10 +303,11 @@
 
           <!-- Status filter dropdown -->
           <select id="status-filter" onchange="filterCustomers()" class="text-xs px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-teal-500 font-medium">
-            <option value="all">All Statuses (58)</option>
+            <option value="all">All Statuses</option>
             <option value="overdue">Overdue Only</option>
             <option value="unsent">Unsent Only</option>
             <option value="delivered">Delivered Only</option>
+            <option value="skipped">SOA Skipped Only</option>
             <option value="no-email">Missing Email Only</option>
           </select>
         </div>
@@ -499,9 +500,20 @@
         }
 
         customersData = [
-          ...data.delivered_customers.map(c => ({ ...c, is_delivered: true })),
-          ...data.not_sent_customers.map(c => ({ ...c, is_delivered: false })),
+          ...(data.delivered_customers || []).map(c => ({ ...c, is_delivered: true })),
+          ...(data.not_sent_customers || []).map(c => ({ ...c, is_delivered: false })),
+          ...(data.current_customers || []).map(c => ({ ...c, is_delivered: false })),
+          ...(data.failed_customers || []).map(c => ({ ...c, is_delivered: false })),
+          ...(data.skipped_customers || []).map(c => ({ ...c, is_delivered: false, is_skipped: true, status: 'skipped' })),
         ];
+
+        // Deduplicate by outstanding_id
+        const seenCustIds = new Set();
+        customersData = customersData.filter(c => {
+          if (seenCustIds.has(c.outstanding_id)) return false;
+          seenCustIds.add(c.outstanding_id);
+          return true;
+        });
 
         // Sort by outstanding balance descending
         customersData.sort((a, b) => b.outstanding_balance - a.outstanding_balance);
@@ -785,11 +797,13 @@
       const filtered = customersData.filter(c => {
         const matchesSearch = c.customer_name.toLowerCase().includes(search) || (c.email && c.email.toLowerCase().includes(search));
         
+        const isSkipped = c.status === 'skipped' || Boolean(c.is_skipped);
         let matchesStatus = true;
-        if (statusFilter === 'overdue') matchesStatus = (c.overdue_amount || 0) > 0;
-        else if (statusFilter === 'unsent') matchesStatus = !c.is_delivered && c.email;
-        else if (statusFilter === 'delivered') matchesStatus = c.is_delivered;
-        else if (statusFilter === 'no-email') matchesStatus = !c.email;
+        if (statusFilter === 'overdue') matchesStatus = (c.overdue_amount || 0) > 0 && !isSkipped;
+        else if (statusFilter === 'unsent') matchesStatus = !c.is_delivered && c.email && !isSkipped;
+        else if (statusFilter === 'delivered') matchesStatus = c.is_delivered && !isSkipped;
+        else if (statusFilter === 'no-email') matchesStatus = !c.email && !isSkipped;
+        else if (statusFilter === 'skipped') matchesStatus = isSkipped;
 
         return matchesSearch && matchesStatus;
       });
@@ -805,11 +819,15 @@
 
         const isChecked = selectedIds.has(c.outstanding_id);
         const hasEmail = Boolean(c.email);
+        const isSkipped = c.status === 'skipped' || Boolean(c.is_skipped);
+        const canSelect = hasEmail && !isSkipped;
         const overdueAmt = c.overdue_amount || 0;
         const invCount = c.invoices_count || 0;
 
         let statusBadge = '';
-        if (c.is_delivered) {
+        if (isSkipped) {
+          statusBadge = `<span class="bg-purple-100 text-purple-800 border border-purple-200 px-2 py-0.5 rounded-full font-semibold text-[10px]">SOA Skipped</span>`;
+        } else if (c.is_delivered) {
           statusBadge = `<span class="badge-delivered px-2 py-0.5 rounded-full font-semibold text-[10px]">Delivered</span>`;
         } else if (!hasEmail) {
           statusBadge = `<span class="badge-no-email px-2 py-0.5 rounded-full font-semibold text-[10px]">No Email</span>`;
@@ -824,7 +842,7 @@
 
         tr.innerHTML = `
           <td class="py-2.5 px-3 text-center">
-            <input type="checkbox" value="${c.outstanding_id}" ${isChecked ? 'checked' : ''} ${!hasEmail ? 'disabled title="Cannot send: No email configured"' : ''} onchange="toggleCustomer(${c.outstanding_id})" class="rounded border-slate-300 text-teal-600 focus:ring-teal-500 h-4 w-4 disabled:opacity-30">
+            <input type="checkbox" value="${c.outstanding_id}" ${isChecked ? 'checked' : ''} ${!canSelect ? 'disabled title="' + (isSkipped ? 'SOA skipped for this account' : 'Cannot send: No email configured') + '"' : ''} onchange="toggleCustomer(${c.outstanding_id})" class="rounded border-slate-300 text-teal-600 focus:ring-teal-500 h-4 w-4 disabled:opacity-30">
           </td>
           <td class="py-2.5 px-3 font-semibold text-slate-900">
             ${c.customer_name}
@@ -974,12 +992,14 @@
       const statusFilter = document.getElementById('status-filter').value;
 
       customersData.forEach(c => {
-        if (!c.email) return;
+        const isSkipped = c.status === 'skipped' || Boolean(c.is_skipped);
+        if (!c.email || isSkipped) return;
         const matchesSearch = c.customer_name.toLowerCase().includes(search) || (c.email && c.email.toLowerCase().includes(search));
         let matchesStatus = true;
-        if (statusFilter === 'overdue') matchesStatus = (c.overdue_amount || 0) > 0;
-        else if (statusFilter === 'unsent') matchesStatus = !c.is_delivered;
-        else if (statusFilter === 'delivered') matchesStatus = c.is_delivered;
+        if (statusFilter === 'overdue') matchesStatus = (c.overdue_amount || 0) > 0 && !isSkipped;
+        else if (statusFilter === 'unsent') matchesStatus = !c.is_delivered && !isSkipped;
+        else if (statusFilter === 'delivered') matchesStatus = c.is_delivered && !isSkipped;
+        else if (statusFilter === 'skipped') matchesStatus = isSkipped;
 
         if (matchesSearch && matchesStatus) selectedIds.add(c.outstanding_id);
       });
@@ -989,7 +1009,8 @@
     function selectOverdueOnly() {
       selectedIds.clear();
       customersData.forEach(c => {
-        if ((c.overdue_amount || 0) > 0 && c.email) selectedIds.add(c.outstanding_id);
+        const isSkipped = c.status === 'skipped' || Boolean(c.is_skipped);
+        if ((c.overdue_amount || 0) > 0 && c.email && !isSkipped) selectedIds.add(c.outstanding_id);
       });
       renderTable();
     }
@@ -997,7 +1018,8 @@
     function selectUnsentOnly() {
       selectedIds.clear();
       customersData.forEach(c => {
-        if (!c.is_delivered && c.email) selectedIds.add(c.outstanding_id);
+        const isSkipped = c.status === 'skipped' || Boolean(c.is_skipped);
+        if (!c.is_delivered && c.email && !isSkipped) selectedIds.add(c.outstanding_id);
       });
       renderTable();
     }

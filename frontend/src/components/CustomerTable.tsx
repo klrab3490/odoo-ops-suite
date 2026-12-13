@@ -22,9 +22,10 @@ interface CustomerTableProps {
   onPreviewEmail: (id: number) => void;
 }
 
-type StatusFilter = "all" | "unsent" | "current" | "overdue" | "delivered" | "no-email" | "failed";
+type StatusFilter = "all" | "unsent" | "current" | "overdue" | "delivered" | "no-email" | "failed" | "skipped";
 
-const isUnsent = (c: CustomerAuditItem) => c.status === "unsent" && Boolean(c.email);
+const isSkipped = (c: CustomerAuditItem) => c.status === "skipped" || Boolean(c.is_skipped);
+const isUnsent = (c: CustomerAuditItem) => c.status === "unsent" && Boolean(c.email) && !isSkipped(c);
 
 export function CustomerTable({
   customers,
@@ -47,16 +48,17 @@ export function CustomerTable({
     () => ({
       all: customers.length,
       unsent: customers.filter(isUnsent).length,
-      current: customers.filter((c) => c.status === "current").length,
-      overdue: customers.filter((c) => (c.overdue_amount || 0) > 0).length,
-      delivered: customers.filter((c) => c.is_delivered).length,
-      "no-email": customers.filter((c) => !c.email).length,
-      failed: customers.filter((c) => c.status === "failed").length,
+      current: customers.filter((c) => c.status === "current" && !isSkipped(c)).length,
+      overdue: customers.filter((c) => (c.overdue_amount || 0) > 0 && !isSkipped(c)).length,
+      delivered: customers.filter((c) => c.is_delivered && !isSkipped(c)).length,
+      "no-email": customers.filter((c) => !c.email && !isSkipped(c)).length,
+      failed: customers.filter((c) => c.status === "failed" && !isSkipped(c)).length,
+      skipped: customers.filter(isSkipped).length,
     }),
     [customers]
   );
 
-  // Filtering & sorting (unsent customers always first)
+  // Filtering & sorting (unsent customers always first, skipped customers kept neatly at end)
   const filteredCustomers = useMemo(() => {
     const term = searchTerm.toLowerCase();
     return customers
@@ -67,16 +69,20 @@ export function CustomerTable({
           c.outstanding_id.toString().includes(term);
 
         let matchesStatus = true;
-        if (statusFilter === "overdue") matchesStatus = (c.overdue_amount || 0) > 0;
+        if (statusFilter === "overdue") matchesStatus = (c.overdue_amount || 0) > 0 && !isSkipped(c);
         else if (statusFilter === "unsent") matchesStatus = isUnsent(c);
-        else if (statusFilter === "current") matchesStatus = c.status === "current";
-        else if (statusFilter === "delivered") matchesStatus = c.is_delivered;
-        else if (statusFilter === "no-email") matchesStatus = !c.email;
-        else if (statusFilter === "failed") matchesStatus = c.status === "failed";
+        else if (statusFilter === "current") matchesStatus = c.status === "current" && !isSkipped(c);
+        else if (statusFilter === "delivered") matchesStatus = c.is_delivered && !isSkipped(c);
+        else if (statusFilter === "no-email") matchesStatus = !c.email && !isSkipped(c);
+        else if (statusFilter === "failed") matchesStatus = c.status === "failed" && !isSkipped(c);
+        else if (statusFilter === "skipped") matchesStatus = isSkipped(c);
 
         return matchesSearch && matchesStatus;
       })
       .sort((a, b) => {
+        const aSkipped = isSkipped(a) ? 1 : 0;
+        const bSkipped = isSkipped(b) ? 1 : 0;
+        if (aSkipped !== bSkipped) return aSkipped - bSkipped;
         const aUnsent = isUnsent(a) ? 1 : 0;
         const bUnsent = isUnsent(b) ? 1 : 0;
         if (aUnsent !== bUnsent) return bUnsent - aUnsent;
@@ -92,7 +98,7 @@ export function CustomerTable({
   }, [filteredCustomers]);
 
   const allFilteredSelected = useMemo(() => {
-    const selectable = filteredCustomers.filter((c) => c.email);
+    const selectable = filteredCustomers.filter((c) => c.email && !isSkipped(c));
     if (selectable.length === 0) return false;
     return selectable.every((c) => selectedIds.has(c.outstanding_id));
   }, [filteredCustomers, selectedIds]);
@@ -103,7 +109,11 @@ export function CustomerTable({
   };
 
   const selectFiltered = () =>
-    applySelection(filteredCustomers.filter((c) => Boolean(c.email)).map((c) => c.outstanding_id));
+    applySelection(
+      filteredCustomers
+        .filter((c) => Boolean(c.email) && !isSkipped(c))
+        .map((c) => c.outstanding_id)
+    );
 
   const handleMasterCheckbox = () => {
     if (allFilteredSelected) onClearSelection();
@@ -112,10 +122,13 @@ export function CustomerTable({
 
   const handleSelectOverdueOnly = () =>
     applySelection(
-      customers.filter((c) => (c.overdue_amount || 0) > 0 && Boolean(c.email)).map((c) => c.outstanding_id)
+      customers
+        .filter((c) => (c.overdue_amount || 0) > 0 && Boolean(c.email) && !isSkipped(c))
+        .map((c) => c.outstanding_id)
     );
 
-  const handleSelectUnsentOnly = () => applySelection(customers.filter(isUnsent).map((c) => c.outstanding_id));
+  const handleSelectUnsentOnly = () =>
+    applySelection(customers.filter(isUnsent).map((c) => c.outstanding_id));
 
   const filters: { id: StatusFilter; label: string; dot?: string }[] = [
     { id: "all", label: "All" },
@@ -123,6 +136,7 @@ export function CustomerTable({
     { id: "overdue", label: "Overdue", dot: "bg-rose-500" },
     { id: "current", label: "Within 30d", dot: "bg-slate-400" },
     { id: "delivered", label: "Delivered", dot: "bg-emerald-500" },
+    { id: "skipped", label: "Skipped", dot: "bg-purple-500" },
     { id: "no-email", label: "No email" },
     { id: "failed", label: "Failed" },
   ];
@@ -328,7 +342,7 @@ export function CustomerTable({
       {/* Table view */}
       {!isLoading && viewMode === "table" && filteredCustomers.length > 0 && (
         <div className="bg-white rounded-xl ring-1 ring-slate-200/80 shadow-[0_1px_2px_rgb(15_23_42/0.04)] overflow-hidden">
-          <div className="overflow-x-auto">
+          <div tabIndex={0} role="region" aria-label="Companies on credit" className="overflow-x-auto">
             <table className="min-w-full text-[13px]">
               <thead className="bg-slate-50/80 text-[12px] text-slate-500 border-b border-slate-200">
                 <tr>
@@ -344,6 +358,8 @@ export function CustomerTable({
                   <th scope="col" className="py-2.5 px-3 text-left font-medium">Company</th>
                   <th scope="col" className="py-2.5 px-3 text-right font-medium">Balance (AED)</th>
                   <th scope="col" className="py-2.5 px-3 text-right font-medium">Overdue (AED)</th>
+                  <th scope="col" className="py-2.5 px-3 text-right font-medium">Credit Limit</th>
+                  <th scope="col" className="py-2.5 px-3 text-left font-medium">Payment Terms</th>
                   <th scope="col" className="py-2.5 px-3 text-left font-medium">Recipients</th>
                   <th scope="col" className="py-2.5 px-3 text-left font-medium">Status</th>
                   <th scope="col" className="py-2.5 pl-3 pr-4 text-right font-medium">
@@ -357,6 +373,8 @@ export function CustomerTable({
                   const isOverdue = (c.overdue_amount || 0) > 0;
                   const emails = parseEmailList(c.email);
                   const state = getDeliveryState(c, emails.length > 0);
+                  const isSkippedCustomer = isSkipped(c);
+                  const canSelectCustomer = emails.length > 0 && !isSkippedCustomer;
                   const isFirstOther =
                     showPinnedUnsent && idx === unsentCustomers.length && otherCustomers.length > 0;
 
@@ -369,19 +387,20 @@ export function CustomerTable({
                         <GroupRow dot="bg-slate-300" label="Delivered and other accounts" count={otherCustomers.length} />
                       )}
                       <tr
-                        onClick={() => emails.length > 0 && onToggleCustomer(c.outstanding_id)}
-                        className={`transition-colors ${emails.length > 0 ? "cursor-pointer" : ""} ${
-                          isSelected ? "bg-teal-50/60" : "hover:bg-slate-50/70"
+                        onClick={() => canSelectCustomer && onToggleCustomer(c.outstanding_id)}
+                        className={`transition-colors ${canSelectCustomer ? "cursor-pointer" : "cursor-default"} ${
+                          isSelected ? "bg-teal-50/60" : isSkippedCustomer ? "bg-purple-50/20" : "hover:bg-slate-50/70"
                         }`}
                       >
                         <td className="py-3 pl-4 pr-2" onClick={(e) => e.stopPropagation()}>
                           <input
                             type="checkbox"
                             checked={isSelected}
-                            disabled={emails.length === 0}
-                            onChange={() => onToggleCustomer(c.outstanding_id)}
+                            disabled={!canSelectCustomer}
+                            title={isSkippedCustomer ? "SOA skipped for this account" : emails.length === 0 ? "Missing email in Odoo" : undefined}
+                            onChange={() => canSelectCustomer && onToggleCustomer(c.outstanding_id)}
                             aria-label={`Select ${c.customer_name}`}
-                            className="h-4 w-4 rounded border-slate-300 accent-teal-700 disabled:opacity-30"
+                            className="h-4 w-4 rounded border-slate-300 accent-teal-700 disabled:opacity-30 cursor-pointer"
                           />
                         </td>
                         <td className="py-3 px-3">
@@ -400,6 +419,24 @@ export function CustomerTable({
                             <span className="text-slate-400">—</span>
                           )}
                         </td>
+                        <td className="py-3 px-3 text-right tabular whitespace-nowrap">
+                          {c.credit_limit && c.credit_limit > 0 ? (
+                            <span
+                              className={`font-medium ${
+                                c.outstanding_balance > c.credit_limit ? "text-rose-700" : "text-slate-800"
+                              }`}
+                            >
+                              {formatAmount(c.credit_limit)}
+                            </span>
+                          ) : (
+                            <span className="text-slate-400 text-[12px]">Not set</span>
+                          )}
+                        </td>
+                        <td className="py-3 px-3 whitespace-nowrap text-[12px]">
+                          <span className={c.payment_terms ? "font-medium text-slate-800" : "text-slate-400"}>
+                            {c.payment_terms || "Not set"}
+                          </span>
+                        </td>
                         <td className="py-3 px-3 font-mono text-[11.5px] text-slate-600">
                           {emails.length === 0 ? (
                             <span className="flex items-center gap-1 font-sans text-[12px] text-rose-600">
@@ -408,10 +445,27 @@ export function CustomerTable({
                             </span>
                           ) : (
                             <div className="max-w-xs space-y-0.5">
-                              {emails.map((em, i) => (
-                                <div key={i} className="truncate">
-                                  {em}
-                                  <span className="text-teal-600">;</span>
+                              {(c.to_emails && c.to_emails.length > 0
+                                ? [
+                                    ...c.to_emails.map((e) => ({ email: e, role: "to" as const })),
+                                    ...(c.cc_emails || []).map((e) => ({ email: e, role: "cc" as const })),
+                                  ]
+                                : emails.map((em, i) => ({ email: em, role: i === 0 ? ("to" as const) : ("cc" as const) }))
+                              ).map((item, i) => (
+                                <div key={i} className="truncate flex items-center gap-1.5">
+                                  {emails.length > 1 && (
+                                    <span
+                                      className={`inline-block px-1 py-0.2 rounded text-[9px] font-sans font-bold uppercase tracking-wider flex-shrink-0 ${
+                                        item.role === "to" ? "bg-sky-100 text-sky-800" : "bg-purple-100 text-purple-800"
+                                      }`}
+                                    >
+                                      {item.role === "to" ? "To" : "Cc"}
+                                    </span>
+                                  )}
+                                  <span className="truncate" title={item.email}>
+                                    {item.email}
+                                    <span className="text-teal-600">;</span>
+                                  </span>
                                 </div>
                               ))}
                             </div>
@@ -505,7 +559,7 @@ function SectionHeader({
 function GroupRow({ dot, label, count }: { dot: string; label: string; count: number }) {
   return (
     <tr className="bg-slate-50/60">
-      <td colSpan={7} className="py-1.5 px-4">
+      <td colSpan={9} className="py-1.5 px-4">
         <span className="flex items-center gap-2 text-[12px] font-medium text-slate-600">
           <span className={`w-1.5 h-1.5 rounded-full ${dot}`} />
           {label}

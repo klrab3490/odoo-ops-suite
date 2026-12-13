@@ -3,6 +3,9 @@ export interface CustomerAuditItem {
   partner_id: number;
   customer_name: string;
   email: string | null;
+  to_emails?: string[];
+  cc_emails?: string[];
+  has_custom_routing?: boolean;
   outstanding_balance: number;
   overdue_amount: number;
   due_amount?: number;
@@ -10,7 +13,8 @@ export interface CustomerAuditItem {
   invoice_count?: number;
   invoices_count?: number;
   is_delivered: boolean;
-  status: "delivered" | "unsent" | "failed" | "current";
+  status: "delivered" | "unsent" | "failed" | "current" | "skipped";
+  is_skipped?: boolean;
   error_reason?: string | null;
   reason?: string | null;
   failure_reason?: string | null;
@@ -20,6 +24,9 @@ export interface CustomerAuditItem {
   oldest_invoice_date?: string | null;
   oldest_invoice_age_days?: number | null;
   has_invoice_over_30_days?: boolean;
+  credit_limit?: number | null;
+  credit_terms?: string | null;
+  payment_terms?: string | null;
 }
 
 export interface AuditSummary {
@@ -28,6 +35,7 @@ export interface AuditSummary {
   failed_bounced_count?: number;
   not_sent_count?: number;
   current_within_terms_count?: number;
+  skipped_count?: number;
   delivery_rate_percentage?: number;
   total_customers?: number;
   delivered_count?: number;
@@ -51,6 +59,7 @@ export interface AuditResponse {
   failed_customers: CustomerAuditItem[];
   not_sent_customers: CustomerAuditItem[];
   current_customers?: CustomerAuditItem[];
+  skipped_customers?: CustomerAuditItem[];
 }
 
 export interface InvoiceItem {
@@ -74,6 +83,17 @@ export interface MonthlyBreakdownItem {
   percentage_of_total: number;
 }
 
+export interface PaymentItem {
+  id: number;
+  payment_number: string;
+  payment_date: string;
+  date?: string;
+  amount: number;
+  outstanding_amount?: number;
+  days?: number;
+  method?: string;
+}
+
 export interface CustomerDetailResponse {
   outstanding_id: number;
   customer_name: string;
@@ -83,8 +103,14 @@ export interface CustomerDetailResponse {
   overdue_amount?: number;
   total_overdue?: number;
   original_amount?: number;
+  invoiced_pending?: number;
+  total_payments?: number;
   invoices: InvoiceItem[];
+  payments?: PaymentItem[];
   monthly_breakdown: MonthlyBreakdownItem[];
+  credit_limit?: number | null;
+  credit_terms?: string | null;
+  payment_terms?: string | null;
 }
 
 export type ReminderLevel =

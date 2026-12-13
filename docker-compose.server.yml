@@ -1,48 +1,92 @@
+# Production stack: the dashboard is reachable only through a Cloudflare Tunnel on your
+# own domain, gated by Cloudflare Access. Nothing is published on the server's public IP.
+#
+# Required in .env (see .env.example):
+#   API_KEY                  shared secret between the UI proxy and the API
+#   CLOUDFLARE_TUNNEL_TOKEN  token of the tunnel created in Cloudflare Zero Trust
+#   CF_ACCESS_TEAM_DOMAIN    e.g. obaidgases.cloudflareaccess.com
+#   CF_ACCESS_AUD            Application Audience (AUD) tag of the Access application
+
+x-hardening: &hardening
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+
+x-logging: &logging
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
 services:
   api:
+    <<: [*hardening, *logging]
     build:
       context: .
       dockerfile: Dockerfile
     container_name: odoo_api
     restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    # Loopback only, for debugging on the server itself. Public traffic arrives via the tunnel.
     ports:
-      - "${PORT:-9000}:${PORT:-9000}"
+      - "127.0.0.1:${PORT:-9000}:${PORT:-9000}"
     env_file:
       - .env
     environment:
       - PYTHONUNBUFFERED=1
       - PORT=${PORT:-9000}
+      - API_KEY=${API_KEY:?Set API_KEY in .env (e.g. openssl rand -hex 32)}
     volumes:
-      - ./app:/app/app
+      - ./app:/app/app:ro
     healthcheck:
-      test: ["CMD", "python3", "-c", "import urllib.request, os; port = os.environ.get('PORT', '9000'); urllib.request.urlopen(f'http://localhost:{port}/api/v1/health')"]
+      test: ["CMD", "python3", "-c", "import urllib.request, os; port = os.environ.get('PORT', '9000'); req = urllib.request.Request(f'http://localhost:{port}/api/v1/health', headers={'Authorization': 'Bearer ' + os.environ.get('API_KEY', '')}); urllib.request.urlopen(req)"]
       interval: 30s
       timeout: 5s
       retries: 3
       start_period: 10s
 
   ui:
+    <<: [*hardening, *logging]
     build:
       context: ./frontend
       dockerfile: Dockerfile
     container_name: odoo_ui
     restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /app/.next/cache
     ports:
-      - "${UI_PORT:-3004}:3000"
+      - "127.0.0.1:${UI_PORT:-3004}:3000"
     environment:
       - PORT=3000
       - BACKEND_URL=http://api:${PORT:-9000}
+      - API_KEY=${API_KEY:?Set API_KEY in .env}
+      - CF_ACCESS_TEAM_DOMAIN=${CF_ACCESS_TEAM_DOMAIN:?Set CF_ACCESS_TEAM_DOMAIN in .env}
+      - CF_ACCESS_AUD=${CF_ACCESS_AUD:?Set CF_ACCESS_AUD in .env}
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://127.0.0.1:3000/favicon.ico', r => process.exit(r.statusCode < 500 ? 0 : 1)).on('error', () => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
     depends_on:
-      - api
+      api:
+        condition: service_healthy
 
-  ngrok:
-    image: ngrok/ngrok:latest
-    container_name: odoo_ngrok
+  cloudflared:
+    <<: [*hardening, *logging]
+    image: cloudflare/cloudflared:2026.9.3
+    container_name: odoo_cloudflared
     restart: unless-stopped
-    command: ["http", "ui:3000", "--url=${NGROK_DOMAIN:?Set NGROK_DOMAIN in .env}"]
+    read_only: true
+    command: ["tunnel", "--no-autoupdate", "run"]
     environment:
-      - NGROK_AUTHTOKEN=${NGROK_AUTHTOKEN:?Set NGROK_AUTHTOKEN in .env}
-    ports:
-      - "${NGROK_INSPECT_PORT:-4040}:4040"
+      - TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN:?Set CLOUDFLARE_TUNNEL_TOKEN in .env}
     depends_on:
-      - ui
+      ui:
+        condition: service_healthy

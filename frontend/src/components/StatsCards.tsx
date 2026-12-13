@@ -55,6 +55,10 @@ export function StatsCards({ summary, customers, isLoading }: StatsCardsProps) {
     summary?.missing_email_count ??
     customers.filter((c) => !c.email).length;
 
+  const skippedCount =
+    summary?.skipped_count ??
+    customers.filter((c) => c.status === "skipped" || c.is_skipped).length;
+
   const totalOutstanding =
     summary?.total_outstanding_amount ??
     customers.reduce((sum, c) => sum + (c.outstanding_balance || 0), 0);
@@ -166,7 +170,14 @@ export function StatsCards({ summary, customers, isLoading }: StatsCardsProps) {
             <Skeleton className="h-3.5 w-36" />
           ) : missingEmailCount > 0 ? (
             <>
-              <span className="font-medium text-slate-800 tabular">{missingEmailCount}</span> more have no email in Odoo
+              <span className="font-medium text-slate-800 tabular">{missingEmailCount}</span> more have no email
+              {skippedCount > 0 && (
+                <> · <span className="font-medium text-purple-700 tabular">{skippedCount}</span> skipped</>
+              )}
+            </>
+          ) : skippedCount > 0 ? (
+            <>
+              <span className="font-medium text-purple-700 tabular">{skippedCount}</span> account{skippedCount === 1 ? "" : "s"} skipped SOA
             </>
           ) : (
             "Every account has an email on file"

@@ -15,7 +15,7 @@ services:
     volumes:
       - ./app:/app/app
     healthcheck:
-      test: ["CMD", "python3", "-c", "import urllib.request, os; port = os.environ.get('PORT', '9000'); urllib.request.urlopen(f'http://localhost:{port}/api/v1/health')"]
+      test: ["CMD", "python3", "-c", "import urllib.request, os; port = os.environ.get('PORT', '9000'); req = urllib.request.Request(f'http://localhost:{port}/api/v1/health', headers={'Authorization': 'Bearer ' + os.environ.get('API_KEY', '')}); urllib.request.urlopen(req)"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -32,5 +32,6 @@ services:
     environment:
       - PORT=3000
       - BACKEND_URL=http://api:${PORT:-9000}
+      - API_KEY=${API_KEY:-}
     depends_on:
       - api

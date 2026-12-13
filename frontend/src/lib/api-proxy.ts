@@ -79,11 +79,11 @@ export async function proxyToBackend(req: NextRequest, options: ProxyOptions): P
   const { path, method, body, queryParams, headers: customHeaders, timeout = 30_000 } = options;
 
   const backendUrl = buildBackendUrl(path, queryParams);
-  const cookieHeader = req.headers.get("cookie");
 
+  // Browser cookies (including the Cloudflare Access session) are deliberately not
+  // forwarded: the API authenticates with API_KEY only.
   const headers: Record<string, string> = {
     "Accept": "application/json",
-    ...(cookieHeader ? { Cookie: cookieHeader } : {}),
     ...customHeaders,
   };
 

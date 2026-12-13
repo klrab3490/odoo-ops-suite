@@ -244,6 +244,43 @@ class OdooClient:
 
         return self.execute_kw(model, "search_read", [domain or []], kwargs)
 
+    def read(
+        self,
+        model: str,
+        ids: List[int],
+        fields: Optional[List[str]] = None,
+    ) -> List[Dict[str, Any]]:
+        """Convenience helper for reading specific record IDs."""
+        kwargs: Dict[str, Any] = {}
+        if fields:
+            kwargs["fields"] = fields
+        return self.execute_kw(model, "read", [ids], kwargs)
+
+    def write(
+        self,
+        model: str,
+        ids: List[int],
+        vals: Dict[str, Any],
+    ) -> bool:
+        """Convenience helper for updating records."""
+        return bool(self.execute_kw(model, "write", [ids, vals]))
+
+    def create(
+        self,
+        model: str,
+        vals: Dict[str, Any],
+    ) -> int:
+        """Convenience helper for creating a record."""
+        return int(self.execute_kw(model, "create", [vals]))
+
+    def unlink(
+        self,
+        model: str,
+        ids: List[int],
+    ) -> bool:
+        """Convenience helper for deleting records."""
+        return bool(self.execute_kw(model, "unlink", [ids]))
+
     def render_report(self, report_xml_id: str, doc_ids: List[int]) -> Optional[bytes]:
         """
         Render a PDF report from Odoo using ir.actions.report.

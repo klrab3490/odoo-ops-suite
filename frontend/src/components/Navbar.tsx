@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useCallback } from "react";
-import { RefreshCw, BookOpen, Send, RotateCcw } from "lucide-react";
+import { RefreshCw, Send, RotateCcw } from "lucide-react";
 import { checkBackendHealth, BackendHealthResponse } from "@/lib/api";
 import { buttonStyles } from "./Dialog";
 
@@ -155,16 +155,6 @@ export function Navbar({
             <Send className={`w-3.5 h-3.5 ${isFlushing ? "animate-pulse" : ""}`} />
             <span className="hidden md:inline">{isFlushing ? "Flushing…" : "Flush queue"}</span>
           </button>
-
-          <a
-            href="/docs"
-            target="_blank"
-            rel="noopener noreferrer"
-            className={buttonStyles.ghost + " !text-[13px] !py-2"}
-          >
-            <BookOpen className="w-3.5 h-3.5" />
-            <span className="hidden md:inline">API docs</span>
-          </a>
 
           <button
             type="button"

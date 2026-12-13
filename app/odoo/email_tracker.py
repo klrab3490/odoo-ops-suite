@@ -1,8 +1,10 @@
 import logging
 import re
 from datetime import date, datetime
-from typing import List, Optional, Dict, Any, Literal
+from typing import List, Optional, Dict, Any, Literal, Union
 from app.odoo.client import OdooClient, odoo_client
+from app.services.skip_service import skip_service
+from app.services.recipient_db import recipient_db
 
 logger = logging.getLogger("odoo.email_tracker")
 
@@ -13,6 +15,30 @@ def _same_email_set(a: Optional[str], b: Optional[str]) -> bool:
         return {e.strip().lower() for e in re.split(r"[;,\s]+", value or "") if "@" in e}
     left, right = split(a), split(b)
     return bool(left) and left == right
+
+
+def _parse_email_list(val: Any) -> List[str]:
+    """Parse comma/semicolon/newline-delimited string or list into a deduplicated list of clean emails."""
+    if not val:
+        return []
+    raw = []
+    if isinstance(val, (list, tuple, set)):
+        for item in val:
+            if isinstance(item, str):
+                raw.extend(re.split(r"[;,\n\r]+", item))
+    elif isinstance(val, str):
+        raw = re.split(r"[;,\n\r]+", val)
+    else:
+        raw = [str(val)]
+
+    seen = set()
+    cleaned = []
+    for e in raw:
+        em = e.strip()
+        if "@" in em and em.lower() not in seen:
+            seen.add(em.lower())
+            cleaned.append(em)
+    return cleaned
 
 # Pre-defined email templates tailored to credit delay levels
 REMINDER_TEMPLATES = {
@@ -54,6 +80,40 @@ REMINDER_TEMPLATES = {
 }
 
 
+# Mapping for partner.outstanding.followup_schedule selection values
+FOLLOWUP_SCHEDULE_LABELS: Dict[str, str] = {
+    "1": "Daily (1d)",
+    "7": "Weekly (7d)",
+    "15": "Biweekly (15d)",
+    "30": "Monthly (30d)",
+}
+
+
+def _extract_credit_and_terms(
+    outstanding_rec: Dict[str, Any],
+    partners_by_id: Dict[int, Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Extract credit limit, credit terms (follow-up schedule), and payment terms for a company."""
+    partner_ref = outstanding_rec.get("partner_id")
+    partner_id = partner_ref[0] if isinstance(partner_ref, (list, tuple)) and partner_ref else None
+    partner = partners_by_id.get(partner_id, {}) if partner_id else {}
+
+    raw_limit = partner.get("credit_limit")
+    credit_limit = round(float(raw_limit), 2) if raw_limit else 0.0
+
+    sched = outstanding_rec.get("followup_schedule")
+    credit_terms = FOLLOWUP_SCHEDULE_LABELS.get(str(sched)) if sched else None
+
+    pt = partner.get("property_payment_term_id")
+    payment_terms = pt[1] if isinstance(pt, (list, tuple)) and len(pt) > 1 else None
+
+    return {
+        "credit_limit": credit_limit,
+        "credit_terms": credit_terms,
+        "payment_terms": payment_terms,
+    }
+
+
 class EmailTrackerService:
     """
     Monitors, audits, and verifies email delivery in Odoo for Partner Outstanding Statements.
@@ -81,7 +141,8 @@ class EmailTrackerService:
             domain=[("outstanding_amount", ">=", min_balance)],
             fields=[
                 "id", "name", "partner_id", "email", "mobile",
-                "original_amount", "outstanding_amount", "due_amount", "overdue_amount", "outstanding_lines"
+                "original_amount", "outstanding_amount", "due_amount", "overdue_amount", "outstanding_lines",
+                "followup_email", "followup_schedule",
             ],
             order="outstanding_amount desc",
             limit=200,
@@ -139,6 +200,26 @@ class EmailTrackerService:
             for nr in notif_records:
                 notifs[nr["id"]] = nr
 
+        # Also batch fetch any mail.mail exceptions for these partner.outstanding records
+        failed_mail_by_res: Dict[int, Dict[str, Any]] = {}
+        try:
+            failed_mails = self.odoo.search_read(
+                "mail.mail",
+                domain=[
+                    ("model", "=", "partner.outstanding"),
+                    ("res_id", "in", [r["id"] for r in recs]),
+                    ("state", "=", "exception"),
+                ],
+                fields=["id", "res_id", "failure_reason", "date"],
+                order="date desc",
+                limit=100,
+            )
+            for fm in failed_mails:
+                if fm.get("res_id") and fm["res_id"] not in failed_mail_by_res:
+                    failed_mail_by_res[fm["res_id"]] = fm
+        except Exception as me:
+            logger.warning(f"Could not batch read failed mail.mail records: {me}")
+
         # Batch fetch all outstanding lines to evaluate invoice age (> 30 days)
         all_line_ids: List[int] = []
         for r in recs:
@@ -165,11 +246,97 @@ class EmailTrackerService:
         failed_list: List[Dict[str, Any]] = []
         not_sent_list: List[Dict[str, Any]] = []
         current_list: List[Dict[str, Any]] = []
+        skipped_list: List[Dict[str, Any]] = []
+
+        # Batch load saved SQL recipient routing
+        saved_sql_recipients: Dict[int, Dict[str, Any]] = {}
+        try:
+            for item in recipient_db.list_all_saved_recipients():
+                saved_sql_recipients[item["outstanding_id"]] = item
+        except Exception as se:
+            logger.warning(f"Could not load saved SQL recipient routing: {se}")
+
+        # Batch load credit limit & payment terms from res.partner
+        partner_ids = list({
+            r["partner_id"][0]
+            for r in recs
+            if isinstance(r.get("partner_id"), (list, tuple)) and r["partner_id"]
+        })
+        partners_by_id: Dict[int, Dict[str, Any]] = {}
+        if partner_ids:
+            try:
+                for i in range(0, len(partner_ids), 500):
+                    chunk = partner_ids[i:i + 500]
+                    partner_records = self.odoo.search_read(
+                        "res.partner",
+                        domain=[("id", "in", chunk)],
+                        fields=["id", "credit_limit", "property_payment_term_id"],
+                        limit=len(chunk) + 50,
+                    )
+                    for pr in partner_records:
+                        partners_by_id[pr["id"]] = pr
+            except Exception as pe:
+                logger.warning(f"Could not batch read res.partner credit/payment terms: {pe}")
 
         for r in recs:
             rid = r["id"]
             cust_msgs = msgs_by_res.get(rid, [])
             latest_ever = cust_msgs[0] if cust_msgs else None
+            partner_ref_id = r["partner_id"][0] if r.get("partner_id") else None
+            followup_email = r.get("followup_email")
+
+            # Resolve To and CC emails from SQL if saved, else default auto-split
+            sql_item = saved_sql_recipients.get(rid)
+            if sql_item:
+                cust_to_emails = sql_item["to_emails"]
+                cust_cc_emails = sql_item["cc_emails"]
+                has_custom_routing = True
+            else:
+                raw_list = _parse_email_list(r.get("email"))
+                cust_to_emails = [raw_list[0]] if raw_list else []
+                cust_cc_emails = raw_list[1:] if len(raw_list) > 1 else []
+                has_custom_routing = False
+
+            original_amt = float(r.get("original_amount") or 0.0)
+            outstanding_amt = float(r.get("outstanding_amount") or 0.0)
+            overdue_amt = float(r.get("overdue_amount") or 0.0)
+            due_amt = float(r.get("due_amount") or 0.0)
+            inv_count = len(r.get("outstanding_lines") or [])
+            terms_info = _extract_credit_and_terms(r, partners_by_id)
+
+            # Check if this account is configured to skip SOA
+            if skip_service.is_account_skipped(
+                outstanding_id=rid,
+                partner_id=partner_ref_id,
+                name=r.get("name"),
+                followup_email=followup_email,
+            ):
+                skipped_list.append({
+                    "outstanding_id": rid,
+                    "partner_id": partner_ref_id,
+                    "customer_name": r["name"],
+                    "email": r["email"] or None,
+                    "to_emails": cust_to_emails,
+                    "cc_emails": cust_cc_emails,
+                    "has_custom_routing": has_custom_routing,
+                    "original_amount": round(original_amt, 2),
+                    "outstanding_balance": round(outstanding_amt, 2),
+                    "overdue_amount": round(overdue_amt, 2),
+                    "due_amount": round(due_amt, 2),
+                    "invoices_count": inv_count,
+                    "is_delivered": False,
+                    "status": "skipped",
+                    "is_skipped": True,
+                    "has_invoice_over_30_days": False,
+                    "oldest_invoice_date": None,
+                    "oldest_invoice_age_days": 0,
+                    "last_email_date": latest_ever["date"] if latest_ever else None,
+                    "last_message_date": latest_ever["date"] if latest_ever else None,
+                    "last_message_subject": latest_ever["subject"] if latest_ever else None,
+                    "reason": "SOA skipped for this account (Follow-up email disabled)",
+                    **terms_info,
+                })
+                continue
 
             # Filter messages belonging to the active statement period
             if period == "this_month":
@@ -182,11 +349,6 @@ class EmailTrackerService:
                 # Specific date YYYY-MM-DD or month YYYY-MM
                 period_msgs = [m for m in cust_msgs if (m.get("date") or "").startswith(period)]
 
-            original_amt = float(r.get("original_amount") or 0.0)
-            outstanding_amt = float(r.get("outstanding_amount") or 0.0)
-            overdue_amt = float(r.get("overdue_amount") or 0.0)
-            due_amt = float(r.get("due_amount") or 0.0)
-            inv_count = len(r.get("outstanding_lines") or [])
 
             # Calculate invoice age across open lines
             cust_line_ids = r.get("outstanding_lines") or []
@@ -240,6 +402,9 @@ class EmailTrackerService:
                         "partner_id": r["partner_id"][0] if r.get("partner_id") else None,
                         "customer_name": r["name"],
                         "email": r["email"] or None,
+                        "to_emails": cust_to_emails,
+                        "cc_emails": cust_cc_emails,
+                        "has_custom_routing": has_custom_routing,
                         "original_amount": round(original_amt, 2),
                         "outstanding_balance": round(outstanding_amt, 2),
                         "overdue_amount": round(overdue_amt, 2),
@@ -254,6 +419,7 @@ class EmailTrackerService:
                         "last_message_date": latest_ever["date"] if latest_ever else None,
                         "last_message_subject": latest_ever["subject"] if latest_ever else None,
                         "reason": reason,
+                        **terms_info,
                     })
                 else:
                     # All invoices are within 30-day terms (< 30 days old): classify as Current
@@ -263,6 +429,9 @@ class EmailTrackerService:
                         "partner_id": r["partner_id"][0] if r.get("partner_id") else None,
                         "customer_name": r["name"],
                         "email": r["email"] or None,
+                        "to_emails": cust_to_emails,
+                        "cc_emails": cust_cc_emails,
+                        "has_custom_routing": has_custom_routing,
                         "original_amount": round(original_amt, 2),
                         "outstanding_balance": round(outstanding_amt, 2),
                         "overdue_amount": round(overdue_amt, 2),
@@ -277,6 +446,7 @@ class EmailTrackerService:
                         "last_message_date": latest_ever["date"] if latest_ever else None,
                         "last_message_subject": latest_ever["subject"] if latest_ever else None,
                         "reason": f"Within 30-day terms (Oldest invoice: {age_str})",
+                        **terms_info,
                     })
             else:
                 latest = period_msgs[0]
@@ -284,14 +454,21 @@ class EmailTrackerService:
                 statuses = [notifs[nid]["notification_status"] for nid in nids if nid in notifs]
                 fail_reasons = [notifs[nid]["failure_reason"] for nid in nids if notifs.get(nid, {}).get("failure_reason")]
 
+                mail_err = failed_mail_by_res.get(rid)
+                if mail_err and mail_err.get("failure_reason") and not fail_reasons:
+                    fail_reasons.append(mail_err["failure_reason"])
+
                 status_label = statuses[0] if statuses else "sent"
-                is_failed = any(s in ("exception", "bounce") for s in statuses)
+                is_failed = any(s in ("exception", "bounce") for s in statuses) or bool(mail_err)
 
                 item_info = {
                     "outstanding_id": rid,
                     "partner_id": r["partner_id"][0] if r.get("partner_id") else None,
                     "customer_name": r["name"],
                     "email": r["email"],
+                    "to_emails": cust_to_emails,
+                    "cc_emails": cust_cc_emails,
+                    "has_custom_routing": has_custom_routing,
                     "original_amount": round(original_amt, 2),
                     "outstanding_balance": round(outstanding_amt, 2),
                     "overdue_amount": round(overdue_amt, 2),
@@ -307,6 +484,7 @@ class EmailTrackerService:
                     "last_message_subject": latest["subject"],
                     "status": "failed" if is_failed else "delivered",
                     "failure_reason": fail_reasons[0] if fail_reasons else None,
+                    **terms_info,
                 }
 
                 if is_failed:
@@ -339,17 +517,19 @@ class EmailTrackerService:
                 "failed_bounced_count": len(failed_list),
                 "not_sent_count": len(not_sent_list),
                 "current_within_terms_count": len(current_list),
+                "skipped_count": len(skipped_list),
                 "delivery_rate_percentage": round((len(delivered_list) / (len(delivered_list) + len(not_sent_list) + len(failed_list)) * 100), 1) if (len(delivered_list) + len(not_sent_list) + len(failed_list)) > 0 else 100.0,
             },
             "status_verdict": (
                 f"ALL SENT: Every customer with invoices > {min_invoice_age_days}d old was emailed for {period_desc}."
                 if all_sent
-                else f"CYCLE STATUS ({period_desc}): {len(delivered_list)} delivered, {len(not_sent_list)} unsent (>30d), {len(current_list)} within terms (<30d), {len(failed_list)} failed."
+                else f"CYCLE STATUS ({period_desc}): {len(delivered_list)} delivered, {len(not_sent_list)} unsent (>30d), {len(current_list)} within terms (<30d), {len(skipped_list)} skipped, {len(failed_list)} failed."
             ),
             "delivered_customers": delivered_list,
             "failed_customers": failed_list,
             "not_sent_customers": not_sent_list,
             "current_customers": current_list,
+            "skipped_customers": skipped_list,
         }
 
     def render_customized_html_body(
@@ -440,11 +620,15 @@ class EmailTrackerService:
         custom_subject: Optional[str] = None,
         custom_note: Optional[str] = None,
         recipient_email_override: Optional[str] = None,
+        to_emails: Optional[Union[List[str], str]] = None,
+        cc_emails: Optional[Union[List[str], str]] = None,
         force_send: bool = True,
+        bypass_skip: bool = False,
     ) -> Dict[str, Any]:
         """
         Send a customized Statement of Account email to a customer with an updated body
         matching their credit delay severity.
+        Supports multiple 'To' and multiple 'CC' recipients.
         Uses Odoo 18's mail.template.send_mail which natively attaches Report 627 (PDF)
         and sends via Odoo's SMTP mail server.
         """
@@ -452,16 +636,76 @@ class EmailTrackerService:
         recs = self.odoo.search_read(
             "partner.outstanding",
             domain=[("id", "=", outstanding_id)],
-            fields=["id", "name", "partner_id", "email", "outstanding_amount", "overdue_amount"],
+            fields=["id", "name", "partner_id", "email", "outstanding_amount", "overdue_amount", "followup_email"],
             limit=1,
         )
         if not recs:
             raise ValueError(f"partner.outstanding ID {outstanding_id} not found.")
 
         rec = recs[0]
-        recipient = recipient_email_override or rec.get("email")
-        if not recipient:
+        partner_ref_id = rec["partner_id"][0] if rec.get("partner_id") else None
+
+        # Guard: check if account is configured to skip SOA
+        if not bypass_skip and skip_service.is_account_skipped(
+            outstanding_id=outstanding_id,
+            partner_id=partner_ref_id,
+            name=rec.get("name"),
+            followup_email=rec.get("followup_email"),
+        ):
+            raise ValueError(
+                f"Account '{rec['name']}' (#{outstanding_id}) is configured to skip SOA. Email dispatch was prevented."
+            )
+
+        # Resolve To and CC lists
+        to_list: List[str] = []
+        cc_list: List[str] = []
+
+        if to_emails:
+            to_list = _parse_email_list(to_emails)
+        elif recipient_email_override:
+            to_list = _parse_email_list(recipient_email_override)
+        else:
+            # Check SQL database for saved customer routing preference
+            saved_sql = recipient_db.get_recipients(outstanding_id)
+            if saved_sql and saved_sql.get("to_emails"):
+                to_list = saved_sql["to_emails"]
+                if cc_emails is None:
+                    cc_list = saved_sql.get("cc_emails", [])
+            else:
+                raw_emails = _parse_email_list(rec.get("email"))
+                if cc_emails is not None:
+                    # CC was explicitly supplied, so existing raw_emails stay in To
+                    to_list = raw_emails
+                else:
+                    # Smart auto-split by default: 1st email -> To, remaining -> CC
+                    to_list = [raw_emails[0]] if raw_emails else []
+                    cc_list = raw_emails[1:] if len(raw_emails) > 1 else []
+
+        if cc_emails is not None:
+            cc_list = _parse_email_list(cc_emails)
+
+        # Deduplicate CC so no email is both in To and CC
+        to_lower = {e.lower() for e in to_list}
+        cc_list = [e for e in cc_list if e.lower() not in to_lower]
+
+        if not to_list:
             raise ValueError(f"No recipient email found for {rec['name']} (ID {outstanding_id}).")
+
+        # Persist to SQL if explicit To or CC was specified for this dispatch
+        if to_emails or cc_emails is not None:
+            try:
+                recipient_db.save_recipients(
+                    outstanding_id=outstanding_id,
+                    partner_id=partner_ref_id,
+                    customer_name=rec["name"],
+                    to_emails=to_list,
+                    cc_emails=cc_list,
+                )
+            except Exception as se:
+                logger.warning(f"Could not persist recipient routing to SQL: {se}")
+
+        to_str = ", ".join(to_list)
+        cc_str = ", ".join(cc_list) if cc_list else False
 
         # 2. Determine subject & template
         if reminder_level in ("urgent", "urgent_payment_reminder"):
@@ -490,7 +734,6 @@ class EmailTrackerService:
         # - It wraps the email in mail.mail_notification_light (white card with Obaid Gases logo)
         # - auto_delete: False preserves the email in Odoo's mail records and partner chatter
         # - It returns the integer mail_id (preventing XML-RPC None-marshaling faults)
-        # 3. Render body_html matching Template 25 with customer's resolved name
         body_html = self.render_customized_html_body(
             partner_name=rec["name"],
             outstanding_amount=rec["outstanding_amount"],
@@ -502,29 +745,15 @@ class EmailTrackerService:
             "subject": subject,
             "body_html": body_html,
             "reply_to": "finance@obaidgases.com",
+            "email_to": to_str,
+            "email_cc": cc_str,
+            "recipient_ids": [(5, 0, 0)],
             "auto_delete": False,
         }
 
-        # Address the customer exactly once. Odoo sends one copy to `email_to` and another
-        # to every partner in `recipient_ids`, so setting both (or leaving template 25's
-        # partner_to in place) delivers duplicate emails. Prefer the partner when its email
-        # matches, since that keeps per-recipient mail.notification tracking for the audit.
-        partner_ref_id = rec["partner_id"][0] if rec.get("partner_id") else None
-        partner_email = None
-        if partner_ref_id:
-            partners = self.odoo.search_read("res.partner", [("id", "=", partner_ref_id)], ["email"], limit=1)
-            partner_email = partners[0].get("email") if partners else None
-
-        if partner_ref_id and _same_email_set(partner_email, recipient):
-            email_values["email_to"] = False
-            email_values["recipient_ids"] = [(6, 0, [partner_ref_id])]
-        else:
-            email_values["email_to"] = recipient
-            email_values["recipient_ids"] = [(5, 0, 0)]
-
         logger.info(
             f"Sending SOA email for '{rec['name']}' (Outstanding ID: {outstanding_id}) "
-            f"to {recipient} using template ID {template_id}..."
+            f"To: [{to_str}] | CC: [{cc_str or 'None'}] using template ID {template_id}..."
         )
 
         mail_id = self.odoo.execute_kw(
@@ -537,16 +766,22 @@ class EmailTrackerService:
             }
         )
 
+        recipient_summary = to_str
+        if cc_str:
+            recipient_summary += f" (CC: {cc_str})"
+
         return {
             "status": "sent",
             "outstanding_id": outstanding_id,
             "customer_name": rec["name"],
-            "recipient_email": recipient,
+            "recipient_email": to_str,
+            "to_emails": to_list,
+            "cc_emails": cc_list,
             "mail_id": mail_id,
             "subject": subject,
             "reminder_level": reminder_level,
             "outstanding_balance": rec["outstanding_amount"],
-            "message": f"Successfully sent customized {reminder_level} statement to {rec['name']} ({recipient}).",
+            "message": f"Successfully sent customized {reminder_level} statement to {rec['name']} ({recipient_summary}).",
         }
 
     def register_odoo_mail_templates(self) -> Dict[str, Any]:
@@ -620,6 +855,106 @@ class EmailTrackerService:
                 return {"success": True, "message": f"Directly sent {len(ids)} outgoing emails."}
             return {"success": True, "message": "No outgoing emails pending in queue."}
 
+    def update_customer_emails(
+        self,
+        outstanding_id: int,
+        to_emails: List[str],
+        cc_emails: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
+        """
+        Updates the stored email string in Odoo (partner.outstanding and res.partner)
+        preserving the specified order (To emails first, followed by CC emails).
+        """
+        recs = self.odoo.search_read(
+            "partner.outstanding",
+            domain=[("id", "=", outstanding_id)],
+            fields=["id", "name", "partner_id", "email"],
+            limit=1,
+        )
+        if not recs:
+            raise ValueError(f"partner.outstanding ID {outstanding_id} not found.")
+
+        rec = recs[0]
+        cleaned_to = _parse_email_list(to_emails)
+        cleaned_cc = _parse_email_list(cc_emails or [])
+        to_lower = {e.lower() for e in cleaned_to}
+        cleaned_cc = [e for e in cleaned_cc if e.lower() not in to_lower]
+
+        all_ordered = cleaned_to + cleaned_cc
+        combined_email_str = ";".join(all_ordered)
+        partner_ref_id = rec["partner_id"][0] if rec.get("partner_id") else None
+
+        # 1. Save in SQL database (SQLite)
+        sql_record = recipient_db.save_recipients(
+            outstanding_id=outstanding_id,
+            partner_id=partner_ref_id,
+            customer_name=rec["name"],
+            to_emails=cleaned_to,
+            cc_emails=cleaned_cc,
+        )
+
+        # 2. Update partner.outstanding in Odoo
+        self.odoo.execute_kw(
+            "partner.outstanding",
+            "write",
+            [[outstanding_id], {"email": combined_email_str}],
+        )
+
+        # 3. Update linked res.partner in Odoo if available
+        if partner_ref_id:
+            try:
+                self.odoo.execute_kw(
+                    "res.partner",
+                    "write",
+                    [[partner_ref_id], {"email": combined_email_str}],
+                )
+            except Exception as e:
+                logger.warning(f"Could not update res.partner #{partner_ref_id} email: {e}")
+
+        # 4. Post internal audit note in Odoo Chatter
+        chatter_msg = (
+            f"<p><strong>SOA Email Routing Configured:</strong><br/>"
+            f"<b>TO ({len(cleaned_to)}):</b> {', '.join(cleaned_to) if cleaned_to else 'None'}<br/>"
+            f"<b>CC ({len(cleaned_cc)}):</b> {', '.join(cleaned_cc) if cleaned_cc else 'None'}</p>"
+        )
+        try:
+            self.odoo.execute_kw(
+                "partner.outstanding",
+                "message_post",
+                [outstanding_id],
+                {"body": chatter_msg, "message_type": "comment", "subtype_xmlid": "mail.mt_note"},
+            )
+        except Exception as e:
+            logger.warning(f"Could not post chatter note on partner.outstanding: {e}")
+
+        if partner_ref_id:
+            try:
+                self.odoo.execute_kw(
+                    "res.partner",
+                    "message_post",
+                    [partner_ref_id],
+                    {"body": chatter_msg, "message_type": "comment", "subtype_xmlid": "mail.mt_note"},
+                )
+            except Exception as e:
+                logger.warning(f"Could not post chatter note on res.partner: {e}")
+
+        logger.info(
+            f"Updated emails in SQL and Odoo for '{rec['name']}' (Outstanding ID: {outstanding_id}): "
+            f"To: [{', '.join(cleaned_to)}] | CC: [{', '.join(cleaned_cc)}]"
+        )
+
+        return {
+            "success": True,
+            "outstanding_id": outstanding_id,
+            "customer_name": rec["name"],
+            "email": combined_email_str,
+            "to_emails": cleaned_to,
+            "cc_emails": cleaned_cc,
+            "sql_saved": True,
+            "odoo_saved": True,
+            "message": f"Saved in SQL and Odoo for {rec['name']} ({len(cleaned_to)} To, {len(cleaned_cc)} CC).",
+        }
+
     def get_customer_outstanding_lines(self, outstanding_id: int) -> Dict[str, Any]:
         """
         Retrieves the itemized breakdown of unpaid invoices/bills for a customer on credit.
@@ -627,15 +962,36 @@ class EmailTrackerService:
         recs = self.odoo.search_read(
             "partner.outstanding",
             domain=[("id", "=", outstanding_id)],
-            fields=["id", "name", "original_amount", "outstanding_amount", "due_amount", "overdue_amount", "email", "outstanding_lines"],
+            fields=[
+                "id", "name", "partner_id", "original_amount", "outstanding_amount",
+                "due_amount", "overdue_amount", "email", "outstanding_lines", "followup_schedule",
+            ],
             limit=1,
         )
         if not recs:
             raise ValueError(f"partner.outstanding ID {outstanding_id} not found.")
 
         rec = recs[0]
+        partners_by_id: Dict[int, Dict[str, Any]] = {}
+        if isinstance(rec.get("partner_id"), (list, tuple)) and rec["partner_id"]:
+            try:
+                pid = rec["partner_id"][0]
+                partner_recs = self.odoo.search_read(
+                    "res.partner",
+                    domain=[("id", "=", pid)],
+                    fields=["id", "credit_limit", "property_payment_term_id"],
+                    limit=1,
+                )
+                if partner_recs:
+                    partners_by_id[pid] = partner_recs[0]
+            except Exception as pe:
+                logger.warning(f"Could not read res.partner terms for outstanding ID {outstanding_id}: {pe}")
+        terms_info = _extract_credit_and_terms(rec, partners_by_id)
         line_ids = rec.get("outstanding_lines") or []
-        lines = []
+        invoices = []
+        payments = []
+        total_payments = 0.0
+        total_invoiced_pending = 0.0
 
         if line_ids:
             lines_data = self.odoo.search_read(
@@ -645,25 +1001,55 @@ class EmailTrackerService:
                 order="due_date asc, id asc",
             )
             for ld in lines_data:
-                days_raw = ld.get("days") or 0
-                is_overdue = days_raw < 0
-                days_overdue = abs(days_raw) if is_overdue else 0
-                lines.append({
-                    "id": ld["id"],
-                    "invoice_number": ld.get("name") or f"INV#{ld['id']}",
-                    "invoice_date": ld.get("date") or "",
-                    "due_date": ld.get("due_date") or "",
-                    "invoice_amount": float(ld.get("invoice_amount") or 0.0),
-                    "outstanding_amount": float(ld.get("outstanding_amount") or 0.0),
-                    "is_overdue": is_overdue,
-                    "days_overdue": days_overdue,
-                })
+                inv_amt = float(ld.get("invoice_amount") or 0.0)
+                out_amt = float(ld.get("outstanding_amount") or 0.0)
+                name_str = str(ld.get("name") or "")
+
+                is_payment = (
+                    inv_amt < 0
+                    or out_amt < 0
+                    or name_str.startswith(("PBNK", "PCSH", "PAY", "BNK", "CSH"))
+                )
+
+                if is_payment:
+                    pay_amt = abs(out_amt if out_amt != 0 else inv_amt)
+                    total_payments += pay_amt
+                    method = (
+                        "Bank Transfer"
+                        if "PBNK" in name_str or "BNK" in name_str
+                        else ("Cash" if "PCSH" in name_str or "CSH" in name_str else "Payment")
+                    )
+                    payments.append({
+                        "id": ld["id"],
+                        "payment_number": name_str or f"PAY#{ld['id']}",
+                        "payment_date": ld.get("date") or ld.get("due_date") or "",
+                        "date": ld.get("date") or ld.get("due_date") or "",
+                        "amount": round(pay_amt, 2),
+                        "outstanding_amount": round(out_amt, 2),
+                        "days": ld.get("days") or 0,
+                        "method": method,
+                    })
+                else:
+                    days_raw = ld.get("days") or 0
+                    is_overdue = days_raw < 0
+                    days_overdue = abs(days_raw) if is_overdue else 0
+                    total_invoiced_pending += out_amt
+                    invoices.append({
+                        "id": ld["id"],
+                        "invoice_number": name_str or f"INV#{ld['id']}",
+                        "invoice_date": ld.get("date") or "",
+                        "due_date": ld.get("due_date") or "",
+                        "invoice_amount": inv_amt,
+                        "outstanding_amount": out_amt,
+                        "is_overdue": is_overdue,
+                        "days_overdue": days_overdue,
+                    })
 
         total_outstanding = float(rec.get("outstanding_amount") or 0.0)
 
-        # Monthly aggregation of pending dues
+        # Monthly aggregation of pending dues (invoices only; payments excluded from monthly buckets)
         monthly_map: Dict[str, Dict[str, Any]] = {}
-        for line in lines:
+        for line in invoices:
             raw_date = line.get("invoice_date") or line.get("due_date") or ""
             if raw_date and len(raw_date) >= 7:
                 month_key = raw_date[:7]
@@ -685,6 +1071,7 @@ class EmailTrackerService:
                     "overdue_pending": 0.0,
                     "current_pending": 0.0,
                     "invoices_count": 0,
+                    "unpaid_invoices_count": 0,
                     "invoices": [],
                 }
 
@@ -696,16 +1083,18 @@ class EmailTrackerService:
             else:
                 entry["current_pending"] += line["outstanding_amount"]
             entry["invoices_count"] += 1
+            entry["unpaid_invoices_count"] += 1
             entry["invoices"].append(line)
 
         monthly_breakdown = sorted(monthly_map.values(), key=lambda x: x["month_key"], reverse=True)
+        base_calc_total = total_invoiced_pending if total_invoiced_pending > 0 else (total_outstanding if total_outstanding > 0 else 1.0)
         for m in monthly_breakdown:
             m["total_pending"] = round(m["total_pending"], 2)
             m["total_invoiced"] = round(m["total_invoiced"], 2)
             m["overdue_pending"] = round(m["overdue_pending"], 2)
             m["current_pending"] = round(m["current_pending"], 2)
             m["percentage_of_total"] = (
-                round((m["total_pending"] / total_outstanding * 100), 1) if total_outstanding > 0 else 0.0
+                round((m["total_pending"] / base_calc_total * 100), 1) if base_calc_total > 0 else 0.0
             )
 
         return {
@@ -714,10 +1103,16 @@ class EmailTrackerService:
             "email": rec.get("email"),
             "original_amount": float(rec.get("original_amount") or 0.0),
             "outstanding_amount": total_outstanding,
+            "total_outstanding": total_outstanding,
             "due_amount": float(rec.get("due_amount") or 0.0),
             "overdue_amount": float(rec.get("overdue_amount") or 0.0),
-            "invoices": lines,
+            "total_overdue": float(rec.get("overdue_amount") or 0.0),
+            "invoiced_pending": round(total_invoiced_pending, 2),
+            "total_payments": round(total_payments, 2),
+            "invoices": invoices,
+            "payments": payments,
             "monthly_breakdown": monthly_breakdown,
+            **terms_info,
         }
 
 

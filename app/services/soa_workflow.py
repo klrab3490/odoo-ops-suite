@@ -12,6 +12,8 @@ from app.schemas.email import (
     SOASendResult,
     BatchSOAResponse,
 )
+from app.services.skip_service import skip_service
+
 
 logger = logging.getLogger("soa.workflow")
 
@@ -50,7 +52,20 @@ class SOAWorkflow:
                     timestamp=now_iso,
                 )
 
-            # 3. Check outstanding balance
+            # 3. Check if partner is configured to skip SOA
+            if skip_service.is_account_skipped(partner_id=partner_id, name=statement.partner_name):
+                return SOASendResult(
+                    partner_id=partner_id,
+                    partner_name=statement.partner_name,
+                    recipient_email=str(recipient),
+                    status="skipped",
+                    total_due=statement.total_residual,
+                    invoices_count=len(statement.invoices),
+                    message=f"SOA skipped: Account '{statement.partner_name}' is configured to skip SOA.",
+                    timestamp=now_iso,
+                )
+
+            # 4. Check outstanding balance
             if statement.total_residual <= 0 and not request.dry_run:
                 logger.info(f"Partner {partner_id} has zero or credit balance ({statement.total_residual}).")
 

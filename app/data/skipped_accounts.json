@@ -1,0 +1,10 @@
+[
+  {
+    "outstanding_id": 24,
+    "partner_id": 217,
+    "name": "Chelsea Plaza Hotel",
+    "email": "ar@chelseaplazahoteldubai.com",
+    "reason": "Manually excluded from automated SOA dispatch",
+    "skipped_at": "2026-10-17T19:09:30Z"
+  }
+]
