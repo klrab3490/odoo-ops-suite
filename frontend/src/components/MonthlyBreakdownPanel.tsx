@@ -199,6 +199,30 @@ export function MonthlyBreakdownPanel({
                 <p className="mt-1 text-[12.5px] text-slate-500 break-all">
                   {detail.email || <span className="text-rose-600">No email in Odoo</span>}
                 </p>
+                <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px]">
+                  <span className="text-slate-500">
+                    Credit limit:{" "}
+                    <span
+                      className={
+                        detail.credit_limit && detail.credit_limit > 0
+                          ? (detail.outstanding_amount ?? detail.total_outstanding ?? 0) > detail.credit_limit
+                            ? "font-semibold text-rose-700 tabular"
+                            : "font-semibold text-slate-800 tabular"
+                          : "text-slate-400"
+                      }
+                    >
+                      {detail.credit_limit && detail.credit_limit > 0
+                        ? `AED ${formatAmount(detail.credit_limit)}`
+                        : "Not set"}
+                    </span>
+                  </span>
+                  <span className="text-slate-500">
+                    Payment terms:{" "}
+                    <span className={detail.payment_terms ? "font-medium text-slate-800" : "text-slate-400"}>
+                      {detail.payment_terms || "Not set"}
+                    </span>
+                  </span>
+                </div>
               </div>
 
               <div className="flex items-center gap-6 flex-wrap">

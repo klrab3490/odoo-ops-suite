@@ -162,13 +162,15 @@ export default function DashboardPage() {
     addUnique(auditData.current_customers || []);
     addUnique(auditData.skipped_customers || []);
 
-    return list.sort((a, b) => {
+    return list
+      .filter((customer) => (customer.outstanding_balance || 0) > 0)
+      .sort((a, b) => {
       // Prioritize unsent customers (> 30 days) with email to top
       const aUnsent = a.status === "unsent" && Boolean(a.email) ? 1 : 0;
       const bUnsent = b.status === "unsent" && Boolean(b.email) ? 1 : 0;
       if (aUnsent !== bUnsent) return bUnsent - aUnsent;
       return (b.outstanding_balance || 0) - (a.outstanding_balance || 0);
-    });
+      });
   }, [auditData]);
 
   // Selection Handlers

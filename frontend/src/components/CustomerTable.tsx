@@ -342,7 +342,7 @@ export function CustomerTable({
       {/* Table view */}
       {!isLoading && viewMode === "table" && filteredCustomers.length > 0 && (
         <div className="bg-white rounded-xl ring-1 ring-slate-200/80 shadow-[0_1px_2px_rgb(15_23_42/0.04)] overflow-hidden">
-          <div className="overflow-x-auto">
+          <div tabIndex={0} role="region" aria-label="Companies on credit" className="overflow-x-auto">
             <table className="min-w-full text-[13px]">
               <thead className="bg-slate-50/80 text-[12px] text-slate-500 border-b border-slate-200">
                 <tr>
@@ -358,6 +358,8 @@ export function CustomerTable({
                   <th scope="col" className="py-2.5 px-3 text-left font-medium">Company</th>
                   <th scope="col" className="py-2.5 px-3 text-right font-medium">Balance (AED)</th>
                   <th scope="col" className="py-2.5 px-3 text-right font-medium">Overdue (AED)</th>
+                  <th scope="col" className="py-2.5 px-3 text-right font-medium">Credit Limit</th>
+                  <th scope="col" className="py-2.5 px-3 text-left font-medium">Payment Terms</th>
                   <th scope="col" className="py-2.5 px-3 text-left font-medium">Recipients</th>
                   <th scope="col" className="py-2.5 px-3 text-left font-medium">Status</th>
                   <th scope="col" className="py-2.5 pl-3 pr-4 text-right font-medium">
@@ -416,6 +418,24 @@ export function CustomerTable({
                           ) : (
                             <span className="text-slate-400">—</span>
                           )}
+                        </td>
+                        <td className="py-3 px-3 text-right tabular whitespace-nowrap">
+                          {c.credit_limit && c.credit_limit > 0 ? (
+                            <span
+                              className={`font-medium ${
+                                c.outstanding_balance > c.credit_limit ? "text-rose-700" : "text-slate-800"
+                              }`}
+                            >
+                              {formatAmount(c.credit_limit)}
+                            </span>
+                          ) : (
+                            <span className="text-slate-400 text-[12px]">Not set</span>
+                          )}
+                        </td>
+                        <td className="py-3 px-3 whitespace-nowrap text-[12px]">
+                          <span className={c.payment_terms ? "font-medium text-slate-800" : "text-slate-400"}>
+                            {c.payment_terms || "Not set"}
+                          </span>
                         </td>
                         <td className="py-3 px-3 font-mono text-[11.5px] text-slate-600">
                           {emails.length === 0 ? (
@@ -539,7 +559,7 @@ function SectionHeader({
 function GroupRow({ dot, label, count }: { dot: string; label: string; count: number }) {
   return (
     <tr className="bg-slate-50/60">
-      <td colSpan={7} className="py-1.5 px-4">
+      <td colSpan={9} className="py-1.5 px-4">
         <span className="flex items-center gap-2 text-[12px] font-medium text-slate-600">
           <span className={`w-1.5 h-1.5 rounded-full ${dot}`} />
           {label}

@@ -143,6 +143,38 @@ export function CustomerCard({
         </div>
       </div>
 
+      {/* Credit limit & payment terms */}
+      <div className="mt-2 grid grid-cols-2 gap-3 rounded-lg bg-slate-50/70 ring-1 ring-inset ring-slate-100 px-3 py-2">
+        <div className="min-w-0">
+          <div className="text-[10.5px] text-slate-500 truncate">Credit limit</div>
+          {customer.credit_limit && customer.credit_limit > 0 ? (
+            <div
+              className={`mt-0.5 text-[12px] font-semibold tabular truncate ${
+                customer.outstanding_balance > customer.credit_limit ? "text-rose-700" : "text-slate-800"
+              }`}
+              title={`AED ${formatAmount(customer.credit_limit)}${
+                customer.outstanding_balance > customer.credit_limit ? " (Over limit)" : ""
+              }`}
+            >
+              AED {formatAmount(customer.credit_limit)}
+            </div>
+          ) : (
+            <div className="mt-0.5 text-[12px] text-slate-400 truncate">Not set</div>
+          )}
+        </div>
+        <div className="min-w-0 border-l border-slate-200/70 pl-3">
+          <div className="text-[10.5px] text-slate-500 truncate">Payment terms</div>
+          <div
+            className={`mt-0.5 text-[12px] truncate ${
+              customer.payment_terms ? "font-medium text-slate-800" : "text-slate-400"
+            }`}
+            title={customer.payment_terms || "Not set"}
+          >
+            {customer.payment_terms || "Not set"}
+          </div>
+        </div>
+      </div>
+
       {/* Recipients */}
       <div className="mt-3 flex-1">
         <div className="flex items-center justify-between mb-1">

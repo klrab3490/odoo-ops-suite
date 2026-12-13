@@ -152,6 +152,34 @@ export function InvoicesModal({
             ))}
           </div>
 
+          {/* Credit limit & payment terms */}
+          {!isLoading && data && (
+            <div className="grid grid-cols-2 divide-x divide-slate-100 border-b border-slate-100 bg-slate-50/60">
+              <div className="px-6 py-2.5">
+                <div className="text-[11px] text-slate-500">Credit limit</div>
+                <div
+                  className={`mt-0.5 text-[13px] font-semibold tabular ${
+                    data.credit_limit &&
+                    data.credit_limit > 0 &&
+                    (data.outstanding_amount ?? 0) > data.credit_limit
+                      ? "text-rose-700"
+                      : data.credit_limit && data.credit_limit > 0
+                      ? "text-slate-800"
+                      : "text-slate-400 font-normal"
+                  }`}
+                >
+                  {data.credit_limit && data.credit_limit > 0 ? `AED ${formatAmount(data.credit_limit)}` : "Not set"}
+                </div>
+              </div>
+              <div className="px-6 py-2.5">
+                <div className="text-[11px] text-slate-500">Payment terms</div>
+                <div className={`mt-0.5 text-[13px] ${data.payment_terms ? "font-medium text-slate-800" : "text-slate-400"}`}>
+                  {data.payment_terms || "Not set"}
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Monthly chips */}
           {data && data.monthly_breakdown && data.monthly_breakdown.length > 0 && (
             <div className="px-6 py-2.5 border-b border-slate-100 flex flex-wrap items-center gap-1.5">

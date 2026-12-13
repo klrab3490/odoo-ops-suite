@@ -82,6 +82,9 @@ def get_monthly_pending(outstanding_id: int):
             "monthly_breakdown": data["monthly_breakdown"],
             "invoices": data["invoices"],
             "payments": data.get("payments", []),
+            "credit_limit": data.get("credit_limit", 0.0),
+            "credit_terms": data.get("credit_terms"),
+            "payment_terms": data.get("payment_terms"),
         }
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))

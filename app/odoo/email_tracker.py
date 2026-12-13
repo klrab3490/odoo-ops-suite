@@ -80,6 +80,40 @@ REMINDER_TEMPLATES = {
 }
 
 
+# Mapping for partner.outstanding.followup_schedule selection values
+FOLLOWUP_SCHEDULE_LABELS: Dict[str, str] = {
+    "1": "Daily (1d)",
+    "7": "Weekly (7d)",
+    "15": "Biweekly (15d)",
+    "30": "Monthly (30d)",
+}
+
+
+def _extract_credit_and_terms(
+    outstanding_rec: Dict[str, Any],
+    partners_by_id: Dict[int, Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Extract credit limit, credit terms (follow-up schedule), and payment terms for a company."""
+    partner_ref = outstanding_rec.get("partner_id")
+    partner_id = partner_ref[0] if isinstance(partner_ref, (list, tuple)) and partner_ref else None
+    partner = partners_by_id.get(partner_id, {}) if partner_id else {}
+
+    raw_limit = partner.get("credit_limit")
+    credit_limit = round(float(raw_limit), 2) if raw_limit else 0.0
+
+    sched = outstanding_rec.get("followup_schedule")
+    credit_terms = FOLLOWUP_SCHEDULE_LABELS.get(str(sched)) if sched else None
+
+    pt = partner.get("property_payment_term_id")
+    payment_terms = pt[1] if isinstance(pt, (list, tuple)) and len(pt) > 1 else None
+
+    return {
+        "credit_limit": credit_limit,
+        "credit_terms": credit_terms,
+        "payment_terms": payment_terms,
+    }
+
+
 class EmailTrackerService:
     """
     Monitors, audits, and verifies email delivery in Odoo for Partner Outstanding Statements.
@@ -108,7 +142,7 @@ class EmailTrackerService:
             fields=[
                 "id", "name", "partner_id", "email", "mobile",
                 "original_amount", "outstanding_amount", "due_amount", "overdue_amount", "outstanding_lines",
-                "followup_email",
+                "followup_email", "followup_schedule",
             ],
             order="outstanding_amount desc",
             limit=200,
@@ -222,6 +256,28 @@ class EmailTrackerService:
         except Exception as se:
             logger.warning(f"Could not load saved SQL recipient routing: {se}")
 
+        # Batch load credit limit & payment terms from res.partner
+        partner_ids = list({
+            r["partner_id"][0]
+            for r in recs
+            if isinstance(r.get("partner_id"), (list, tuple)) and r["partner_id"]
+        })
+        partners_by_id: Dict[int, Dict[str, Any]] = {}
+        if partner_ids:
+            try:
+                for i in range(0, len(partner_ids), 500):
+                    chunk = partner_ids[i:i + 500]
+                    partner_records = self.odoo.search_read(
+                        "res.partner",
+                        domain=[("id", "in", chunk)],
+                        fields=["id", "credit_limit", "property_payment_term_id"],
+                        limit=len(chunk) + 50,
+                    )
+                    for pr in partner_records:
+                        partners_by_id[pr["id"]] = pr
+            except Exception as pe:
+                logger.warning(f"Could not batch read res.partner credit/payment terms: {pe}")
+
         for r in recs:
             rid = r["id"]
             cust_msgs = msgs_by_res.get(rid, [])
@@ -246,6 +302,7 @@ class EmailTrackerService:
             overdue_amt = float(r.get("overdue_amount") or 0.0)
             due_amt = float(r.get("due_amount") or 0.0)
             inv_count = len(r.get("outstanding_lines") or [])
+            terms_info = _extract_credit_and_terms(r, partners_by_id)
 
             # Check if this account is configured to skip SOA
             if skip_service.is_account_skipped(
@@ -277,6 +334,7 @@ class EmailTrackerService:
                     "last_message_date": latest_ever["date"] if latest_ever else None,
                     "last_message_subject": latest_ever["subject"] if latest_ever else None,
                     "reason": "SOA skipped for this account (Follow-up email disabled)",
+                    **terms_info,
                 })
                 continue
 
@@ -361,6 +419,7 @@ class EmailTrackerService:
                         "last_message_date": latest_ever["date"] if latest_ever else None,
                         "last_message_subject": latest_ever["subject"] if latest_ever else None,
                         "reason": reason,
+                        **terms_info,
                     })
                 else:
                     # All invoices are within 30-day terms (< 30 days old): classify as Current
@@ -387,6 +446,7 @@ class EmailTrackerService:
                         "last_message_date": latest_ever["date"] if latest_ever else None,
                         "last_message_subject": latest_ever["subject"] if latest_ever else None,
                         "reason": f"Within 30-day terms (Oldest invoice: {age_str})",
+                        **terms_info,
                     })
             else:
                 latest = period_msgs[0]
@@ -424,6 +484,7 @@ class EmailTrackerService:
                     "last_message_subject": latest["subject"],
                     "status": "failed" if is_failed else "delivered",
                     "failure_reason": fail_reasons[0] if fail_reasons else None,
+                    **terms_info,
                 }
 
                 if is_failed:
@@ -901,13 +962,31 @@ class EmailTrackerService:
         recs = self.odoo.search_read(
             "partner.outstanding",
             domain=[("id", "=", outstanding_id)],
-            fields=["id", "name", "original_amount", "outstanding_amount", "due_amount", "overdue_amount", "email", "outstanding_lines"],
+            fields=[
+                "id", "name", "partner_id", "original_amount", "outstanding_amount",
+                "due_amount", "overdue_amount", "email", "outstanding_lines", "followup_schedule",
+            ],
             limit=1,
         )
         if not recs:
             raise ValueError(f"partner.outstanding ID {outstanding_id} not found.")
 
         rec = recs[0]
+        partners_by_id: Dict[int, Dict[str, Any]] = {}
+        if isinstance(rec.get("partner_id"), (list, tuple)) and rec["partner_id"]:
+            try:
+                pid = rec["partner_id"][0]
+                partner_recs = self.odoo.search_read(
+                    "res.partner",
+                    domain=[("id", "=", pid)],
+                    fields=["id", "credit_limit", "property_payment_term_id"],
+                    limit=1,
+                )
+                if partner_recs:
+                    partners_by_id[pid] = partner_recs[0]
+            except Exception as pe:
+                logger.warning(f"Could not read res.partner terms for outstanding ID {outstanding_id}: {pe}")
+        terms_info = _extract_credit_and_terms(rec, partners_by_id)
         line_ids = rec.get("outstanding_lines") or []
         invoices = []
         payments = []
@@ -1033,6 +1112,7 @@ class EmailTrackerService:
             "invoices": invoices,
             "payments": payments,
             "monthly_breakdown": monthly_breakdown,
+            **terms_info,
         }
 
 

@@ -24,6 +24,9 @@ export interface CustomerAuditItem {
   oldest_invoice_date?: string | null;
   oldest_invoice_age_days?: number | null;
   has_invoice_over_30_days?: boolean;
+  credit_limit?: number | null;
+  credit_terms?: string | null;
+  payment_terms?: string | null;
 }
 
 export interface AuditSummary {
@@ -105,6 +108,9 @@ export interface CustomerDetailResponse {
   invoices: InvoiceItem[];
   payments?: PaymentItem[];
   monthly_breakdown: MonthlyBreakdownItem[];
+  credit_limit?: number | null;
+  credit_terms?: string | null;
+  payment_terms?: string | null;
 }
 
 export type ReminderLevel =
