@@ -1,14 +1,17 @@
 "use client";
 
 import React, { useState, useEffect, useCallback } from "react";
-import { RefreshCw, Send, RotateCcw } from "lucide-react";
+import { RefreshCw, Send, RotateCcw, Settings, Download } from "lucide-react";
 import { checkBackendHealth, BackendHealthResponse } from "@/lib/api";
+import { VersionCheckResponse } from "@/types/setup";
 import { buttonStyles } from "./Dialog";
 
 interface NavbarProps {
   onRefresh: () => void;
   onFlushQueue: () => void;
   onRetryFailed: () => void;
+  onOpenSetup: (tab?: "odoo" | "users" | "email" | "updates") => void;
+  versionInfo?: VersionCheckResponse | null;
   isLoading: boolean;
   isFlushing: boolean;
   isRetrying: boolean;
@@ -19,6 +22,8 @@ export function Navbar({
   onRefresh,
   onFlushQueue,
   onRetryFailed,
+  onOpenSetup,
+  versionInfo,
   isLoading,
   isFlushing,
   isRetrying,
@@ -154,6 +159,28 @@ export function Navbar({
           >
             <Send className={`w-3.5 h-3.5 ${isFlushing ? "animate-pulse" : ""}`} />
             <span className="hidden md:inline">{isFlushing ? "Flushing…" : "Flush queue"}</span>
+          </button>
+
+          {versionInfo?.update_available && (
+            <button
+              type="button"
+              onClick={() => onOpenSetup("updates")}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[12.5px] font-semibold text-teal-800 bg-teal-50 hover:bg-teal-100 ring-1 ring-inset ring-teal-600/20 transition"
+              title={`New version v${versionInfo.latest_version} available`}
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Update v{versionInfo.latest_version}</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => onOpenSetup("odoo")}
+            className={buttonStyles.ghost + " !text-[13px] !py-2"}
+            title="Configure Odoo login, token, user logins & updates"
+          >
+            <Settings className="w-3.5 h-3.5" />
+            <span className="hidden md:inline">Setup</span>
           </button>
 
           <button

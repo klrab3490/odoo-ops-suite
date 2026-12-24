@@ -10,15 +10,21 @@ import { EmailPreviewModal } from "@/components/EmailPreviewModal";
 import { CompanyView } from "@/components/CompanyView";
 import { PriceListsView } from "@/components/PriceListsView";
 import { UnmappedPaymentsView } from "@/components/UnmappedPaymentsView";
+import { SummaryView } from "@/components/SummaryView";
+import { SetupModal } from "@/components/SetupModal";
 import { Toast, ToastMessage, ToastType } from "@/components/Toast";
 import { AuditResponse, CustomerAuditItem, ReminderLevel } from "@/types/odoo";
+import { VersionCheckResponse, SetupUserPublic } from "@/types/setup";
 import { REMINDER_TEMPLATES } from "@/lib/templates";
 import {
   fetchAuditData,
+  fetchSetupConfig,
+  fetchVersionCheck,
   flushOutgoingMailQueue,
   retryFailedEmails,
   sendCustomizedStatement,
   updateCustomerEmails,
+  verifySetupLogin,
 } from "@/lib/api";
 import {
   Send,
@@ -36,6 +42,10 @@ import {
   X,
   LayoutGrid,
   RotateCcw,
+  BarChart3,
+  Download,
+  Settings,
+  Lock,
 } from "lucide-react";
 import { parseEmailList, splitToAndCc } from "@/lib/email-utils";
 import { formatAmount } from "@/lib/format";
@@ -62,7 +72,7 @@ export default function DashboardPage() {
 
   // Active Main Tab
   const [activeTab, setActiveTab] = useState<
-    "dispatcher" | "monthly" | "audit" | "company" | "pricelists" | "unmapped_payments"
+    "dispatcher" | "monthly" | "audit" | "company" | "pricelists" | "unmapped_payments" | "summary"
   >("dispatcher");
 
   // Template and Customization
@@ -86,6 +96,18 @@ export default function DashboardPage() {
   const [retryingId, setRetryingId] = useState<number | null>(null);
   const [auditFilter, setAuditFilter] = useState<"all" | "failed" | "unsent" | "delivered" | "current">("all");
   const [confirmOpen, setConfirmOpen] = useState(false);
+
+  // Setup, Login & Version Update States
+  const [setupOpen, setSetupOpen] = useState(false);
+  const [setupInitialTab, setSetupInitialTab] = useState<"odoo" | "users" | "email" | "updates">("odoo");
+  const [versionInfo, setVersionInfo] = useState<VersionCheckResponse | null>(null);
+  const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false);
+  const [isOdooConfigured, setIsOdooConfigured] = useState<boolean>(true);
+  const [loginRequired, setLoginRequired] = useState<boolean>(false);
+  const [signedInUser, setSignedInUser] = useState<SetupUserPublic | null>(null);
+  const [loginUsername, setLoginUsername] = useState("");
+  const [loginPassword, setLoginPassword] = useState("");
+  const [isLoggingIn, setIsLoggingIn] = useState(false);
 
   // Toast Notifications
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -140,6 +162,54 @@ export default function DashboardPage() {
       ignore = true;
     };
   }, [period, addToast]);
+
+  // Load Setup & Check for Updates
+  useEffect(() => {
+    let ignore = false;
+    async function checkSetupAndVersion() {
+      try {
+        const [cfg, ver] = await Promise.all([
+          fetchSetupConfig().catch(() => null),
+          fetchVersionCheck().catch(() => null),
+        ]);
+        if (ignore) return;
+        if (cfg) {
+          setIsOdooConfigured(cfg.is_configured);
+          setLoginRequired(cfg.require_login && cfg.users.length > 0);
+        }
+        if (ver) {
+          setVersionInfo(ver);
+        }
+      } catch {
+        // ignore startup check errors
+      }
+    }
+    checkSetupAndVersion();
+    return () => {
+      ignore = true;
+    };
+  }, []);
+
+  const handleOpenSetup = useCallback((tab: "odoo" | "users" | "email" | "updates" = "odoo") => {
+    setSetupInitialTab(tab);
+    setSetupOpen(true);
+  }, []);
+
+  const handleLoginSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsLoggingIn(true);
+    try {
+      const res = await verifySetupLogin(loginUsername, loginPassword);
+      setSignedInUser(res.user);
+      setLoginPassword("");
+      addToast(res.message, "success");
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      addToast(msg, "error");
+    } finally {
+      setIsLoggingIn(false);
+    }
+  };
 
   // Combined List of Customers
   const allCustomers = useMemo(() => {
@@ -337,11 +407,56 @@ export default function DashboardPage() {
     { id: "monthly" as const, label: "Monthly breakdown", Icon: CalendarRange },
     { id: "audit" as const, label: "Delivery audit", Icon: ShieldCheck, dot: auditData?.all_emails_sent ? "bg-emerald-500" : "bg-amber-500" },
     { id: "unmapped_payments" as const, label: "Unmapped payments", Icon: CreditCard },
+    { id: "summary" as const, label: "Summary", Icon: BarChart3 },
     { id: "pricelists" as const, label: "Price lists", Icon: Tag },
     { id: "company" as const, label: "Company data", Icon: Building2 },
   ];
 
   const showDispatchBar = activeTab === "dispatcher" && (selectedIds.size > 0 || isSending);
+
+  if (loginRequired && !signedInUser) {
+    return (
+      <div className="min-h-dvh bg-slate-50 flex items-center justify-center p-4">
+        <div className="w-full max-w-sm bg-white rounded-2xl ring-1 ring-slate-200 shadow-sm p-6 space-y-5">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-teal-50 text-teal-700 flex items-center justify-center">
+              <Lock className="w-5 h-5" />
+            </div>
+            <div>
+              <h1 className="text-[16px] font-semibold text-slate-900">Sign in required</h1>
+              <p className="text-[12.5px] text-slate-500">Enter your configured user login</p>
+            </div>
+          </div>
+          <form onSubmit={handleLoginSubmit} className="space-y-3">
+            <div>
+              <label className="block text-[12.5px] font-medium text-slate-700 mb-1">Username</label>
+              <input
+                type="text"
+                value={loginUsername}
+                onChange={(e) => setLoginUsername(e.target.value)}
+                required
+                className="w-full px-3 py-2 text-[13px] rounded-lg bg-slate-50 ring-1 ring-inset ring-slate-200 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-600/40"
+              />
+            </div>
+            <div>
+              <label className="block text-[12.5px] font-medium text-slate-700 mb-1">Password</label>
+              <input
+                type="password"
+                value={loginPassword}
+                onChange={(e) => setLoginPassword(e.target.value)}
+                required
+                className="w-full px-3 py-2 text-[13px] rounded-lg bg-slate-50 ring-1 ring-inset ring-slate-200 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-600/40"
+              />
+            </div>
+            <button type="submit" disabled={isLoggingIn} className={buttonStyles.primary + " w-full justify-center"}>
+              {isLoggingIn ? <Loader2 className="w-4 h-4 animate-spin" /> : "Sign in"}
+            </button>
+          </form>
+        </div>
+        <Toast toasts={toasts} onDismiss={dismissToast} />
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-dvh">
@@ -349,6 +464,8 @@ export default function DashboardPage() {
         onRefresh={loadData}
         onFlushQueue={handleFlushQueue}
         onRetryFailed={handleRetryFailed}
+        onOpenSetup={handleOpenSetup}
+        versionInfo={versionInfo}
         isLoading={isLoading}
         isFlushing={isFlushing}
         isRetrying={isRetrying}
@@ -356,6 +473,60 @@ export default function DashboardPage() {
       />
 
       <main className="mx-auto max-w-[1600px] px-4 sm:px-6 lg:px-8 pt-7 pb-32 space-y-6">
+        {versionInfo?.update_available && !updateBannerDismissed && (
+          <div className="rounded-xl bg-teal-50/90 ring-1 ring-inset ring-teal-600/20 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 text-[13px] text-teal-950">
+              <Download className="w-4 h-4 text-teal-700 flex-shrink-0" />
+              <span>
+                <strong>New version v{versionInfo.latest_version} is available!</strong> You are currently running v
+                {versionInfo.current_version}.
+              </span>
+            </div>
+            <div className="flex items-center gap-2 flex-shrink-0">
+              <a
+                href={versionInfo.download_url || versionInfo.release_url || "#"}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-[12.5px] font-semibold transition"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Download new version
+              </a>
+              <button
+                type="button"
+                onClick={() => handleOpenSetup("updates")}
+                className={buttonStyles.secondary + " !py-1.5 !text-[12.5px]"}
+              >
+                Details
+              </button>
+              <button
+                type="button"
+                onClick={() => setUpdateBannerDismissed(true)}
+                className="p-1 rounded text-teal-700 hover:bg-teal-100"
+                aria-label="Dismiss update notification"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {!isOdooConfigured && (
+          <div className="rounded-xl bg-amber-50 ring-1 ring-inset ring-amber-600/20 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 text-[13px] text-amber-900">
+              <Settings className="w-4 h-4 text-amber-700 flex-shrink-0" />
+              <span>Odoo login details are not configured yet. Open Setup to enter your Odoo URL, database, username, and token.</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => handleOpenSetup("odoo")}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-700 hover:bg-amber-800 text-white text-[12.5px] font-semibold transition self-start sm:self-auto"
+            >
+              <Settings className="w-3.5 h-3.5" />
+              Open Setup
+            </button>
+          </div>
+        )}
         {/* Page header */}
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
           <div>
@@ -366,6 +537,8 @@ export default function DashboardPage() {
                 ? "Price lists & product rates"
                 : activeTab === "unmapped_payments"
                 ? "Unmapped customer receipts"
+                : activeTab === "summary"
+                ? "Product purchase & sales summary"
                 : "Statements of account"}
             </h1>
             <p className="mt-1 text-[13.5px] text-slate-500">
@@ -375,6 +548,8 @@ export default function DashboardPage() {
                 ? "View, edit, and add custom customer price lists and product rates directly in Odoo"
                 : activeTab === "unmapped_payments"
                 ? "Payments received from customers that haven't been allocated to open invoices yet"
+                : activeTab === "summary"
+                ? "Track how many units of a product were purchased, sold, and how many times the product line was used"
                 : auditData?.period_label ? (
                 <>
                   Statement cycle: <span className="text-slate-700 font-medium">{auditData.period_label}</span>
@@ -1016,6 +1191,13 @@ export default function DashboardPage() {
             <CompanyView onToast={addToast} />
           </div>
         )}
+
+        {/* TAB 7: PRODUCT SUMMARY */}
+        {activeTab === "summary" && (
+          <div className="animate-fade-up">
+            <SummaryView onToast={addToast} />
+          </div>
+        )}
       </main>
 
       {/* Floating dispatch bar */}
@@ -1164,6 +1346,19 @@ export default function DashboardPage() {
           addToast("Recipient order and roles saved to Odoo!", "success");
           await loadData();
         }}
+      />
+
+      <SetupModal
+        open={setupOpen}
+        onClose={() => setSetupOpen(false)}
+        initialTab={setupInitialTab}
+        versionInfo={versionInfo}
+        onVersionUpdated={(v) => setVersionInfo(v)}
+        onSaved={() => {
+          setIsOdooConfigured(true);
+          loadData();
+        }}
+        onToast={addToast}
       />
 
       <Toast toasts={toasts} onDismiss={dismissToast} />

@@ -1,4 +1,12 @@
 import { AuditResponse, CustomerDetailResponse } from "@/types/odoo";
+import { ProductSearchItem, ProductSummaryResponse, SummaryDataSource } from "@/types/summary";
+import {
+  OdooTestResponse,
+  SetupConfigResponse,
+  SetupConfigUpdatePayload,
+  SetupUserPublic,
+  VersionCheckResponse,
+} from "@/types/setup";
 
 const API_BASE = "";
 
@@ -446,5 +454,116 @@ export async function deleteDraftEntry(
   });
   return handleResponse<{ success: boolean; action: string; message: string }>(res);
 }
+
+// ─── Product Summary API ─────────────────────────────────────────────────────
+
+export async function fetchSummaryProducts(
+  search?: string,
+  limit: number = 50
+): Promise<ProductSearchItem[]> {
+  const params = new URLSearchParams();
+  if (search && search.trim()) params.append("search", search.trim());
+  params.append("limit", limit.toString());
+  const url = `${API_BASE}/api/v1/summary/products?${params.toString()}`;
+  const res = await fetch(url, { cache: "no-store" });
+  return handleResponse<ProductSearchItem[]>(res);
+}
+
+export async function fetchProductSummaryReport(options: {
+  productId?: number;
+  productCode?: string;
+  month?: string;
+  year?: number;
+  dateFrom?: string;
+  dateTo?: string;
+  source?: SummaryDataSource;
+}): Promise<ProductSummaryResponse> {
+  const params = new URLSearchParams();
+  if (options.productId !== undefined) params.append("product_id", options.productId.toString());
+  if (options.productCode) params.append("product_code", options.productCode);
+  if (options.month) params.append("month", options.month);
+  if (options.year !== undefined) params.append("year", options.year.toString());
+  if (options.dateFrom) params.append("date_from", options.dateFrom);
+  if (options.dateTo) params.append("date_to", options.dateTo);
+  if (options.source) params.append("source", options.source);
+
+  const url = `${API_BASE}/api/v1/summary/product-report?${params.toString()}`;
+  const res = await fetch(url, { cache: "no-store" });
+  return handleResponse<ProductSummaryResponse>(res);
+}
+
+// ─── Setup & Version API ─────────────────────────────────────────────────────
+
+export async function fetchSetupConfig(): Promise<SetupConfigResponse> {
+  const res = await fetch(`${API_BASE}/api/v1/setup`, { cache: "no-store" });
+  return handleResponse<SetupConfigResponse>(res);
+}
+
+export async function updateSetupConfig(
+  payload: SetupConfigUpdatePayload
+): Promise<SetupConfigResponse> {
+  const res = await fetch(`${API_BASE}/api/v1/setup`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return handleResponse<SetupConfigResponse>(res);
+}
+
+export async function testOdooSetupConnection(payload: {
+  odoo_url: string;
+  odoo_db: string;
+  odoo_username: string;
+  odoo_api_key?: string;
+  odoo_ssl_verify: boolean;
+}): Promise<OdooTestResponse> {
+  const res = await fetch(`${API_BASE}/api/v1/setup/test-odoo`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return handleResponse<OdooTestResponse>(res);
+}
+
+export async function upsertSetupUser(payload: {
+  username: string;
+  display_name?: string;
+  password: string;
+  role: "admin" | "user";
+}): Promise<SetupUserPublic> {
+  const res = await fetch(`${API_BASE}/api/v1/setup/users`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return handleResponse<SetupUserPublic>(res);
+}
+
+export async function deleteSetupUser(username: string): Promise<{ success: boolean }> {
+  const res = await fetch(`${API_BASE}/api/v1/setup/users/${encodeURIComponent(username)}`, {
+    method: "DELETE",
+  });
+  return handleResponse<{ success: boolean }>(res);
+}
+
+export async function verifySetupLogin(
+  username: string,
+  password: string
+): Promise<{ authenticated: boolean; user: SetupUserPublic; message: string }> {
+  const res = await fetch(`${API_BASE}/api/v1/setup/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username, password }),
+  });
+  return handleResponse<{ authenticated: boolean; user: SetupUserPublic; message: string }>(res);
+}
+
+export async function fetchVersionCheck(refresh: boolean = false): Promise<VersionCheckResponse> {
+  const url = `${API_BASE}/api/v1/setup/version${refresh ? "?refresh=true" : ""}`;
+  const res = await fetch(url, { cache: "no-store" });
+  return handleResponse<VersionCheckResponse>(res);
+}
+
+
 
 
