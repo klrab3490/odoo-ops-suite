@@ -1,4 +1,4 @@
-name: Build & Publish Windows Docker Release
+name: Build & Publish Releases (Server, Docker Compose & Windows App)
 
 on:
   push:
@@ -16,14 +16,14 @@ permissions:
   packages: write
 
 jobs:
-  build-and-release:
+  resolve-version:
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.ver.outputs.tag }}
+      version: ${{ steps.ver.outputs.version }}
+      owner_lc: ${{ steps.ver.outputs.owner_lc }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Resolve version
-        id: ver
+      - id: ver
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             TAG="${{ github.event.inputs.version }}"
@@ -34,6 +34,13 @@ jobs:
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "version=${CLEAN_VER}" >> "$GITHUB_OUTPUT"
           echo "owner_lc=$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
+
+  docker-and-server-bundles:
+    needs: resolve-version
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
@@ -56,11 +63,11 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           build-args: |
-            APP_VERSION=${{ steps.ver.outputs.version }}
+            APP_VERSION=${{ needs.resolve-version.outputs.version }}
           tags: |
-            ghcr.io/${{ steps.ver.outputs.owner_lc }}/odoo-api:latest
-            ghcr.io/${{ steps.ver.outputs.owner_lc }}/odoo-api:${{ steps.ver.outputs.version }}
-            ghcr.io/${{ steps.ver.outputs.owner_lc }}/odoo-api:${{ steps.ver.outputs.tag }}
+            ghcr.io/${{ needs.resolve-version.outputs.owner_lc }}/odoo-api:latest
+            ghcr.io/${{ needs.resolve-version.outputs.owner_lc }}/odoo-api:${{ needs.resolve-version.outputs.version }}
+            ghcr.io/${{ needs.resolve-version.outputs.owner_lc }}/odoo-api:${{ needs.resolve-version.outputs.tag }}
 
       - name: Build & push UI image (linux/amd64, linux/arm64)
         uses: docker/build-push-action@v6
@@ -70,32 +77,19 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           tags: |
-            ghcr.io/${{ steps.ver.outputs.owner_lc }}/odoo-ui:latest
-            ghcr.io/${{ steps.ver.outputs.owner_lc }}/odoo-ui:${{ steps.ver.outputs.version }}
-            ghcr.io/${{ steps.ver.outputs.owner_lc }}/odoo-ui:${{ steps.ver.outputs.tag }}
+            ghcr.io/${{ needs.resolve-version.outputs.owner_lc }}/odoo-ui:latest
+            ghcr.io/${{ needs.resolve-version.outputs.owner_lc }}/odoo-ui:${{ needs.resolve-version.outputs.version }}
+            ghcr.io/${{ needs.resolve-version.outputs.owner_lc }}/odoo-ui:${{ needs.resolve-version.outputs.tag }}
 
-      - name: Export Windows (linux/amd64) offline Docker image archive
+      - name: Package Docker Compose & Server bundles
         run: |
-          docker buildx build --platform linux/amd64 --load \
-            --build-arg APP_VERSION=${{ steps.ver.outputs.version }} \
-            -t ghcr.io/${{ steps.ver.outputs.owner_lc }}/odoo-api:${{ steps.ver.outputs.version }} \
-            -f ./Dockerfile .
-          docker buildx build --platform linux/amd64 --load \
-            -t ghcr.io/${{ steps.ver.outputs.owner_lc }}/odoo-ui:${{ steps.ver.outputs.version }} \
-            -f ./frontend/Dockerfile ./frontend
-          mkdir -p release-assets
-          docker save \
-            ghcr.io/${{ steps.ver.outputs.owner_lc }}/odoo-api:${{ steps.ver.outputs.version }} \
-            ghcr.io/${{ steps.ver.outputs.owner_lc }}/odoo-ui:${{ steps.ver.outputs.version }} \
-            | gzip > "release-assets/odoo-windows-images-amd64-${{ steps.ver.outputs.tag }}.tar.gz"
+          OWNER="${{ needs.resolve-version.outputs.owner_lc }}"
+          VER="${{ needs.resolve-version.outputs.version }}"
+          TAG="${{ needs.resolve-version.outputs.tag }}"
+          mkdir -p release-assets compose-bundle server-bundle
 
-      - name: Package Windows Docker Desktop bundle (.zip)
-        run: |
-          mkdir -p win-bundle
-          OWNER="${{ steps.ver.outputs.owner_lc }}"
-          VER="${{ steps.ver.outputs.version }}"
-
-          cat > win-bundle/docker-compose.windows.yml <<EOF
+          # 1. Docker Compose Bundle
+          cat > compose-bundle/docker-compose.yml <<EOF
           services:
             api:
               image: ghcr.io/${OWNER}/odoo-api:${VER}
@@ -107,8 +101,9 @@ jobs:
                 - PYTHONUNBUFFERED=1
                 - PORT=\${PORT:-9000}
                 - APP_VERSION=${VER}
+                - DATA_DIR=/app/data
               volumes:
-                - ./data:/app/app/data
+                - ./data:/app/data
 
             ui:
               image: ghcr.io/${OWNER}/odoo-ui:${VER}
@@ -123,62 +118,112 @@ jobs:
               depends_on:
                 - api
           EOF
-
-          cp .env.example win-bundle/.env.example || true
-
-          cat > win-bundle/start-windows.bat <<'EOF'
+          cp .env.example compose-bundle/.env.example || true
+          cat > compose-bundle/start-windows.bat <<'EOF'
           @echo off
           setlocal
           if not exist data mkdir data
-          for %%f in (odoo-windows-images-amd64-*.tar.gz) do (
-            echo Loading offline Docker images from %%f ...
-            docker load -i "%%f"
-          )
-          echo Starting Odoo SOA Dashboard...
-          docker compose -f docker-compose.windows.yml up -d
-          echo Opening http://localhost:3004 ...
+          docker compose pull
+          docker compose up -d
           start http://localhost:3004
           endlocal
           EOF
-
-          cat > win-bundle/update-windows.bat <<'EOF'
+          cat > compose-bundle/update-windows.bat <<'EOF'
           @echo off
           setlocal
-          echo Pulling latest Windows Docker images...
-          docker compose -f docker-compose.windows.yml pull
-          echo Restarting containers...
-          docker compose -f docker-compose.windows.yml up -d
+          docker compose pull
+          docker compose up -d
           echo Update complete! Open http://localhost:3004
           pause
           endlocal
           EOF
+          (cd compose-bundle && zip -r "../release-assets/odoo-docker-compose-${TAG}.zip" .)
 
-          cat > win-bundle/README-WINDOWS.txt <<EOF
-          Odoo SOA & Summary Dashboard - Windows Docker Bundle (${{ steps.ver.outputs.tag }})
-          ===========================================================================
-
-          Prerequisites:
-            - Docker Desktop for Windows (with WSL 2 backend enabled)
-
-          Quick Start:
-            1. Extract this zip folder anywhere (e.g. C:\OdooDashboard).
-            2. Double-click start-windows.bat (or run: docker compose -f docker-compose.windows.yml up -d).
-            3. Open http://localhost:3004 in your browser.
-            4. Click "Setup" in the top-right bar to enter your Odoo URL, database, username, and API token.
-
-          Updating to a New Version:
-            - Double-click update-windows.bat (or download the latest zip from GitHub Releases).
-            - Your Setup configuration and user logins are persisted in the ./data folder.
+          # 2. Production Server Bundle (Cloudflare Tunnel + Hardened Compose)
+          sed -e "s|build:\n      context: .\n      dockerfile: Dockerfile|image: ghcr.io/${OWNER}/odoo-api:${VER}|g" \
+              docker-compose.server.yml > server-bundle/docker-compose.server.yml
+          cp .env.example server-bundle/.env.example || true
+          cat > server-bundle/README-SERVER.txt <<EOF
+          Odoo SOA & Summary Dashboard - Server Release (${TAG})
+          ======================================================
+          1. Copy .env.example to .env and configure API_KEY, CLOUDFLARE_TUNNEL_TOKEN, CF_ACCESS_TEAM_DOMAIN, CF_ACCESS_AUD.
+          2. Create ./data directory so your Odoo instances, tokens, user logins, and SQLite DB persist.
+          3. Run: docker compose -f docker-compose.server.yml pull && docker compose -f docker-compose.server.yml up -d
           EOF
+          (cd server-bundle && zip -r "../release-assets/odoo-server-${TAG}.zip" .)
 
-          (cd win-bundle && zip -r "../release-assets/odoo-windows-${{ steps.ver.outputs.tag }}.zip" .)
+      - name: Upload Docker & Server release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: docker-server-assets
+          path: release-assets/*
+
+  windows-native-installer:
+    needs: resolve-version
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Python deps & PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Build Next.js standalone UI
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Build PyInstaller bundle (OdooSOA.exe)
+        run: |
+          pyinstaller --noconfirm windows/odoo_soa.spec
+          mkdir dist\OdooSOA\ui
+          xcopy /E /I /Y frontend\.next\standalone dist\OdooSOA\ui
+          mkdir dist\OdooSOA\ui\.next\static
+          xcopy /E /I /Y frontend\.next\static dist\OdooSOA\ui\.next\static
+          mkdir dist\OdooSOA\ui\public
+          xcopy /E /I /Y frontend\public dist\OdooSOA\ui\public
+          mkdir dist\OdooSOA\node
+          for /f "delims=" %%i in ('where node') do copy /Y "%%i" dist\OdooSOA\node\node.exe
+
+      - name: Build Windows Installer (.exe) with Inno Setup
+        shell: cmd
+        run: |
+          mkdir release-assets
+          iscc /DMyAppVersion=${{ needs.resolve-version.outputs.version }} windows\installer.iss
+
+      - name: Upload Windows Installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer-asset
+          path: release-assets/*.exe
+
+  publish-github-release:
+    needs: [resolve-version, docker-and-server-bundles, windows-native-installer]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: all-assets
+          merge-multiple: true
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.ver.outputs.tag }}
-          name: "Release ${{ steps.ver.outputs.tag }}"
+          tag_name: ${{ needs.resolve-version.outputs.tag }}
+          name: "Release ${{ needs.resolve-version.outputs.tag }}"
           generate_release_notes: true
-          files: |
-            release-assets/odoo-windows-${{ steps.ver.outputs.tag }}.zip
-            release-assets/odoo-windows-images-amd64-${{ steps.ver.outputs.tag }}.tar.gz
+          files: all-assets/*

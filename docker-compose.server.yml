@@ -39,9 +39,11 @@ services:
     environment:
       - PYTHONUNBUFFERED=1
       - PORT=${PORT:-9000}
+      - DATA_DIR=/app/data
       - API_KEY=${API_KEY:?Set API_KEY in .env (e.g. openssl rand -hex 32)}
     volumes:
       - ./app:/app/app:ro
+      - ./data:/app/data
     healthcheck:
       test: ["CMD", "python3", "-c", "import urllib.request, os; port = os.environ.get('PORT', '9000'); req = urllib.request.Request(f'http://localhost:{port}/api/v1/health', headers={'Authorization': 'Bearer ' + os.environ.get('API_KEY', '')}); urllib.request.urlopen(req)"]
       interval: 30s
