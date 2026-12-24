@@ -46,6 +46,30 @@ class OdooClient:
         self._auth_lock = threading.Lock()
         self._local = threading.local()
 
+    def reconfigure(
+        self,
+        url: Optional[str] = None,
+        db: Optional[str] = None,
+        username: Optional[str] = None,
+        api_key: Optional[str] = None,
+        ssl_verify: Optional[bool] = None,
+    ) -> None:
+        """Update connection credentials at runtime and reset cached auth/proxies."""
+        with self._auth_lock:
+            if url is not None:
+                self.url = url.rstrip("/")
+            if db is not None:
+                self.db = db
+            if username is not None:
+                self.username = username
+            if api_key is not None:
+                self.password = api_key
+            if ssl_verify is not None:
+                self.ssl_verify = ssl_verify
+            self._uid = None
+            self._reset_proxies()
+            logger.info(f"Reconfigured OdooClient for {self.url} (DB: {self.db}, user: {self.username})")
+
     def _get_ssl_context(self) -> ssl.SSLContext:
         try:
             import certifi

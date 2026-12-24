@@ -5,6 +5,7 @@ from fastapi import FastAPI, Depends, HTTPException, Security, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from app.config import settings
+from app.services.setup_service import apply_saved_setup
 from app.routers import (
     health_router,
     customers_router,
@@ -13,6 +14,8 @@ from app.routers import (
     companies_router,
     pricelists_router,
     unmapped_payments_router,
+    summary_router,
+    setup_router,
 )
 
 # Configure logging
@@ -39,7 +42,8 @@ async def verify_api_key(credentials: HTTPAuthorizationCredentials = Security(se
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    logger.info(f"Starting {settings.APP_NAME}...")
+    apply_saved_setup()
+    logger.info(f"Starting {settings.APP_NAME} v{settings.APP_VERSION}...")
     logger.info(f"Odoo URL: {settings.ODOO_URL} | DB: {settings.ODOO_DB}")
     logger.info(f"Email Mode: {settings.EMAIL_MODE.upper()}")
     yield
@@ -83,6 +87,8 @@ app.include_router(email_tracker_router, prefix=settings.API_V1_PREFIX)
 app.include_router(companies_router, prefix=settings.API_V1_PREFIX)
 app.include_router(pricelists_router, prefix=settings.API_V1_PREFIX)
 app.include_router(unmapped_payments_router, prefix=settings.API_V1_PREFIX)
+app.include_router(summary_router, prefix=settings.API_V1_PREFIX)
+app.include_router(setup_router, prefix=settings.API_V1_PREFIX)
 
 
 from fastapi.responses import HTMLResponse

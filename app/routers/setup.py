@@ -1,0 +1,92 @@
+import logging
+from fastapi import APIRouter, HTTPException, Path, Query
+
+from app.config import settings
+from app.odoo.client import OdooClient
+from app.schemas.setup import (
+    OdooTestRequest,
+    OdooTestResponse,
+    SetupConfigResponse,
+    SetupConfigUpdate,
+    SetupLoginRequest,
+    SetupLoginResponse,
+    SetupUserCreate,
+    SetupUserPublic,
+    VersionCheckResponse,
+)
+from app.services import setup_service
+
+logger = logging.getLogger("api.setup")
+router = APIRouter(prefix="/setup", tags=["Setup & Version"])
+
+
+@router.get("", response_model=SetupConfigResponse, summary="Get Current Setup Configuration")
+def get_setup() -> SetupConfigResponse:
+    """Return current Odoo, email, and user-login setup (with secrets masked)."""
+    return setup_service.get_setup_config()
+
+
+@router.put("", response_model=SetupConfigResponse, summary="Update Setup Configuration")
+def update_setup(payload: SetupConfigUpdate) -> SetupConfigResponse:
+    """Persist setup configuration and immediately reconfigure the Odoo client."""
+    return setup_service.update_setup_config(payload)
+
+
+@router.post("/test-odoo", response_model=OdooTestResponse, summary="Test Odoo Connection")
+def test_odoo_connection(payload: OdooTestRequest) -> OdooTestResponse:
+    """Test Odoo XML-RPC connectivity and authentication without saving."""
+    api_key = payload.odoo_api_key if payload.odoo_api_key else settings.ODOO_API_KEY
+    test_client = OdooClient(
+        url=payload.odoo_url.strip().rstrip("/"),
+        db=payload.odoo_db.strip(),
+        username=payload.odoo_username.strip(),
+        api_key=api_key,
+        ssl_verify=payload.odoo_ssl_verify,
+    )
+    try:
+        version_info = test_client.get_server_version()
+        uid = test_client.authenticate(force=True)
+        return OdooTestResponse(
+            connected=True,
+            server_version=str(version_info.get("server_version") or ""),
+            authenticated_uid=uid,
+        )
+    except Exception as exc:
+        return OdooTestResponse(
+            connected=False,
+            error=str(exc),
+        )
+
+
+@router.post("/users", response_model=SetupUserPublic, summary="Create or Update User Login")
+def upsert_setup_user(payload: SetupUserCreate) -> SetupUserPublic:
+    """Add or update an app user login."""
+    return setup_service.upsert_user(payload)
+
+
+@router.delete("/users/{username}", summary="Delete User Login")
+def delete_setup_user(username: str = Path(..., description="Username to remove")):
+    """Remove an app user login."""
+    removed = setup_service.delete_user(username)
+    if not removed:
+        raise HTTPException(status_code=404, detail=f"User '{username}' not found.")
+    return {"success": True, "username": username}
+
+
+@router.post("/login", response_model=SetupLoginResponse, summary="Verify User Login")
+def verify_setup_login(payload: SetupLoginRequest) -> SetupLoginResponse:
+    """Verify a user login against configured setup users."""
+    user = setup_service.verify_user_login(payload.username, payload.password)
+    if not user:
+        raise HTTPException(status_code=401, detail="Invalid username or password.")
+    return SetupLoginResponse(
+        authenticated=True,
+        user=user,
+        message=f"Signed in as {user.display_name}",
+    )
+
+
+@router.get("/version", response_model=VersionCheckResponse, summary="Check App Version & GitHub Releases")
+def check_version(refresh: bool = Query(False, description="Bypass 15-minute cache")):
+    """Return current app version and check GitHub Releases for a newer Windows Docker release."""
+    return setup_service.check_latest_version(force_refresh=refresh)

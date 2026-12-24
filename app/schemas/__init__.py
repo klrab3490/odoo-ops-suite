@@ -51,6 +51,13 @@ from .unmapped_payments import (
     ReconcilePaymentRequest,
     ReconcilePaymentResponse,
 )
+from .summary import (
+    ProductSearchItem,
+    ProductTransactionLine,
+    ProductMonthlyBucket,
+    ProductSummaryMetrics,
+    ProductSummaryResponse,
+)
 
 __all__ = [
     "CustomerSummary",
