@@ -3,11 +3,12 @@ import logging
 import os
 from datetime import datetime
 from typing import List, Dict, Any, Optional
+from app.config import settings
 
 logger = logging.getLogger("app.services.skip_service")
 
-# Data file path inside app/data/
-DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data")
+# Data file path inside persistent DATA_DIR
+DATA_DIR = settings.DATA_DIR
 DATA_FILE = os.path.join(DATA_DIR, "skipped_accounts.json")
 
 
@@ -17,8 +18,8 @@ class SkipService:
     Synchronizes both with local persistent registry and Odoo's native 'followup_email' flag.
     """
 
-    def __init__(self, data_file: str = DATA_FILE):
-        self.data_file = data_file
+    def __init__(self, data_file: Optional[str] = None):
+        self.data_file = data_file or os.path.join(settings.DATA_DIR, "skipped_accounts.json")
         self._ensure_storage()
 
     def _ensure_storage(self) -> None:

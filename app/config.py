@@ -8,6 +8,10 @@ class Settings(BaseSettings):
     APP_NAME: str = "Odoo SOA Automation Server"
     APP_VERSION: str = os.environ.get("APP_VERSION", "1.0.0")
     GITHUB_REPO: str = os.environ.get("GITHUB_REPO", "klrab3490/odoo")
+    DATA_DIR: str = os.environ.get(
+        "DATA_DIR",
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"),
+    )
     APP_ENV: str = "development"
     DEBUG: bool = True
     API_V1_PREFIX: str = "/api/v1"

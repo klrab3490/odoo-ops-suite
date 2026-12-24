@@ -14,6 +14,8 @@ import httpx
 from app.config import settings
 from app.odoo.client import odoo_client
 from app.schemas.setup import (
+    OdooInstanceProfile,
+    OdooInstanceUpsert,
     SetupConfigResponse,
     SetupConfigUpdate,
     SetupUserCreate,
@@ -23,14 +25,17 @@ from app.schemas.setup import (
 
 logger = logging.getLogger("app.setup")
 
-SETUP_FILE_PATH = os.path.join(
-    os.path.dirname(os.path.dirname(__file__)),
-    "data",
-    "setup_config.json",
-)
+# Default path (can be overridden in tests or via settings.DATA_DIR)
+SETUP_FILE_PATH: Optional[str] = None
 
 _VERSION_CACHE: Dict[str, Any] = {"timestamp": 0.0, "data": None}
 _VERSION_CACHE_TTL = 900.0  # 15 minutes
+
+
+def _get_setup_file_path() -> str:
+    if SETUP_FILE_PATH:
+        return SETUP_FILE_PATH
+    return os.path.join(settings.DATA_DIR, "setup_config.json")
 
 
 def _mask_secret(val: Optional[str]) -> str:
@@ -58,22 +63,77 @@ def _parse_version(version_str: str) -> Tuple[int, ...]:
     return tuple(nums) if nums else (0,)
 
 
+def _slugify_id(name: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", name.strip().lower()).strip("-")
+    return slug or f"instance-{secrets.token_hex(3)}"
+
+
 def _load_raw_config() -> Dict[str, Any]:
-    if not os.path.exists(SETUP_FILE_PATH):
+    path = _get_setup_file_path()
+    if not os.path.exists(path):
         return {}
     try:
-        with open(SETUP_FILE_PATH, "r", encoding="utf-8") as f:
+        with open(path, "r", encoding="utf-8") as f:
             data = json.load(f)
             return data if isinstance(data, dict) else {}
     except Exception as exc:
-        logger.warning(f"Failed to read setup config {SETUP_FILE_PATH}: {exc}")
+        logger.warning(f"Failed to read setup config {path}: {exc}")
         return {}
 
 
 def _save_raw_config(data: Dict[str, Any]) -> None:
-    os.makedirs(os.path.dirname(SETUP_FILE_PATH), exist_ok=True)
-    with open(SETUP_FILE_PATH, "w", encoding="utf-8") as f:
+    path = _get_setup_file_path()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2)
+
+
+def _ensure_instances_list(saved: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], Optional[str]]:
+    """Return normalized (instances, active_instance_id), migrating legacy single-instance config if needed."""
+    instances = saved.get("instances")
+    active_id = saved.get("active_instance_id")
+
+    if isinstance(instances, list) and instances:
+        if not active_id or not any(i.get("id") == active_id for i in instances):
+            active_id = instances[0].get("id")
+        return instances, active_id
+
+    url = saved.get("odoo_url") or settings.ODOO_URL
+    db = saved.get("odoo_db") or settings.ODOO_DB
+    username = saved.get("odoo_username") or settings.ODOO_USERNAME
+    api_key = saved.get("odoo_api_key") or settings.ODOO_API_KEY
+    ssl_verify = saved.get("odoo_ssl_verify")
+    if ssl_verify is None:
+        ssl_verify = settings.ODOO_SSL_VERIFY
+
+    primary = {
+        "id": "primary",
+        "name": f"Primary ({db})" if db and db != "your_database" else "Primary Odoo",
+        "odoo_url": url,
+        "odoo_db": db,
+        "odoo_username": username,
+        "odoo_api_key": api_key,
+        "odoo_ssl_verify": bool(ssl_verify),
+    }
+    return [primary], "primary"
+
+
+def _apply_instance_to_runtime(inst: Dict[str, Any]) -> None:
+    settings.ODOO_URL = str(inst.get("odoo_url") or settings.ODOO_URL).rstrip("/")
+    settings.ODOO_DB = str(inst.get("odoo_db") or settings.ODOO_DB)
+    settings.ODOO_USERNAME = str(inst.get("odoo_username") or settings.ODOO_USERNAME)
+    if inst.get("odoo_api_key"):
+        settings.ODOO_API_KEY = str(inst["odoo_api_key"])
+    if "odoo_ssl_verify" in inst:
+        settings.ODOO_SSL_VERIFY = bool(inst["odoo_ssl_verify"])
+
+    odoo_client.reconfigure(
+        url=settings.ODOO_URL,
+        db=settings.ODOO_DB,
+        username=settings.ODOO_USERNAME,
+        api_key=settings.ODOO_API_KEY,
+        ssl_verify=settings.ODOO_SSL_VERIFY,
+    )
 
 
 def apply_saved_setup() -> None:
@@ -83,11 +143,6 @@ def apply_saved_setup() -> None:
         return
 
     mapping = {
-        "odoo_url": "ODOO_URL",
-        "odoo_db": "ODOO_DB",
-        "odoo_username": "ODOO_USERNAME",
-        "odoo_api_key": "ODOO_API_KEY",
-        "odoo_ssl_verify": "ODOO_SSL_VERIFY",
         "email_mode": "EMAIL_MODE",
         "smtp_host": "SMTP_HOST",
         "smtp_port": "SMTP_PORT",
@@ -101,17 +156,15 @@ def apply_saved_setup() -> None:
         if json_key in saved and saved[json_key] is not None:
             setattr(settings, attr, saved[json_key])
 
-    odoo_client.reconfigure(
-        url=settings.ODOO_URL,
-        db=settings.ODOO_DB,
-        username=settings.ODOO_USERNAME,
-        api_key=settings.ODOO_API_KEY,
-        ssl_verify=settings.ODOO_SSL_VERIFY,
-    )
+    instances, active_id = _ensure_instances_list(saved)
+    active_inst = next((i for i in instances if i.get("id") == active_id), instances[0])
+    _apply_instance_to_runtime(active_inst)
 
 
 def get_setup_config() -> SetupConfigResponse:
     saved = _load_raw_config()
+    instances_raw, active_id = _ensure_instances_list(saved)
+
     users_raw: List[Dict[str, Any]] = saved.get("users", [])
     users = [
         SetupUserPublic(
@@ -124,6 +177,23 @@ def get_setup_config() -> SetupConfigResponse:
         if isinstance(u, dict) and u.get("username")
     ]
 
+    profiles: List[OdooInstanceProfile] = []
+    for inst in instances_raw:
+        key_val = inst.get("odoo_api_key") or ""
+        profiles.append(
+            OdooInstanceProfile(
+                id=inst["id"],
+                name=inst.get("name") or inst.get("odoo_db") or inst["id"],
+                odoo_url=inst.get("odoo_url") or "",
+                odoo_db=inst.get("odoo_db") or "",
+                odoo_username=inst.get("odoo_username") or "",
+                has_odoo_api_key=bool(key_val and key_val != "your_api_key_or_password"),
+                odoo_api_key_masked=_mask_secret(key_val),
+                odoo_ssl_verify=bool(inst.get("odoo_ssl_verify", True)),
+                is_active=(inst["id"] == active_id),
+            )
+        )
+
     is_configured = bool(
         settings.ODOO_URL
         and "your-odoo-instance.com" not in settings.ODOO_URL
@@ -134,6 +204,8 @@ def get_setup_config() -> SetupConfigResponse:
         and settings.ODOO_API_KEY != "your_api_key_or_password"
     )
 
+    db_path = os.path.join(settings.DATA_DIR, "customer_recipients.db")
+
     return SetupConfigResponse(
         odoo_url=settings.ODOO_URL,
         odoo_db=settings.ODOO_DB,
@@ -141,6 +213,11 @@ def get_setup_config() -> SetupConfigResponse:
         has_odoo_api_key=bool(settings.ODOO_API_KEY and settings.ODOO_API_KEY != "your_api_key_or_password"),
         odoo_api_key_masked=_mask_secret(settings.ODOO_API_KEY),
         odoo_ssl_verify=settings.ODOO_SSL_VERIFY,
+        active_instance_id=active_id,
+        instances=profiles,
+        data_dir=settings.DATA_DIR,
+        db_path=db_path,
+        db_exists=os.path.exists(db_path),
         email_mode=settings.EMAIL_MODE,
         smtp_host=settings.SMTP_HOST,
         smtp_port=settings.SMTP_PORT,
@@ -159,7 +236,6 @@ def update_setup_config(payload: SetupConfigUpdate) -> SetupConfigResponse:
     saved = _load_raw_config()
     updates = payload.model_dump(exclude_unset=True)
 
-    # Do not overwrite existing secrets with empty strings unless explicitly intended for api_key
     for secret_field in ("odoo_api_key", "smtp_password"):
         if secret_field in updates and not updates[secret_field]:
             updates.pop(secret_field)
@@ -167,14 +243,100 @@ def update_setup_config(payload: SetupConfigUpdate) -> SetupConfigResponse:
     if "odoo_url" in updates and updates["odoo_url"]:
         updates["odoo_url"] = updates["odoo_url"].strip().rstrip("/")
 
-    if "api_key" in updates:
-        if not updates["api_key"]:
-            updates["api_key"] = None
+    if "api_key" in updates and not updates["api_key"]:
+        updates["api_key"] = None
+
+    odoo_keys = {"odoo_url", "odoo_db", "odoo_username", "odoo_api_key", "odoo_ssl_verify"}
+    if any(k in updates for k in odoo_keys):
+        instances, active_id = _ensure_instances_list(saved)
+        active_inst = next((i for i in instances if i.get("id") == active_id), instances[0])
+        for k in odoo_keys:
+            if k in updates:
+                active_inst[k] = updates[k]
+        if active_inst.get("id") == "primary" and active_inst.get("odoo_db"):
+            active_inst["name"] = f"Primary ({active_inst['odoo_db']})"
+        saved["instances"] = instances
+        saved["active_instance_id"] = active_inst["id"]
 
     saved.update(updates)
     _save_raw_config(saved)
     apply_saved_setup()
     return get_setup_config()
+
+
+def upsert_instance(payload: OdooInstanceUpsert) -> SetupConfigResponse:
+    saved = _load_raw_config()
+    instances, active_id = _ensure_instances_list(saved)
+
+    inst_id = payload.id.strip() if payload.id else _slugify_id(payload.name)
+    existing = next((i for i in instances if i.get("id") == inst_id), None)
+
+    clean_url = payload.odoo_url.strip().rstrip("/")
+    if existing:
+        existing["name"] = payload.name.strip()
+        existing["odoo_url"] = clean_url
+        existing["odoo_db"] = payload.odoo_db.strip()
+        existing["odoo_username"] = payload.odoo_username.strip()
+        existing["odoo_ssl_verify"] = payload.odoo_ssl_verify
+        if payload.odoo_api_key:
+            existing["odoo_api_key"] = payload.odoo_api_key
+    else:
+        existing_ids = {i["id"] for i in instances}
+        base_id = inst_id
+        counter = 2
+        while inst_id in existing_ids:
+            inst_id = f"{base_id}-{counter}"
+            counter += 1
+        instances.append(
+            {
+                "id": inst_id,
+                "name": payload.name.strip(),
+                "odoo_url": clean_url,
+                "odoo_db": payload.odoo_db.strip(),
+                "odoo_username": payload.odoo_username.strip(),
+                "odoo_api_key": payload.odoo_api_key or "",
+                "odoo_ssl_verify": payload.odoo_ssl_verify,
+            }
+        )
+
+    saved["instances"] = instances
+    if payload.activate or not active_id:
+        saved["active_instance_id"] = inst_id
+    else:
+        saved["active_instance_id"] = active_id
+
+    _save_raw_config(saved)
+    apply_saved_setup()
+    return get_setup_config()
+
+
+def activate_instance(instance_id: str) -> Optional[SetupConfigResponse]:
+    saved = _load_raw_config()
+    instances, _ = _ensure_instances_list(saved)
+    target = next((i for i in instances if i.get("id") == instance_id), None)
+    if not target:
+        return None
+    saved["instances"] = instances
+    saved["active_instance_id"] = instance_id
+    _save_raw_config(saved)
+    apply_saved_setup()
+    return get_setup_config()
+
+
+def delete_instance(instance_id: str) -> Tuple[bool, Optional[str]]:
+    saved = _load_raw_config()
+    instances, active_id = _ensure_instances_list(saved)
+    if len(instances) <= 1:
+        return False, "At least one Odoo instance profile must remain."
+    new_instances = [i for i in instances if i.get("id") != instance_id]
+    if len(new_instances) == len(instances):
+        return False, f"Instance '{instance_id}' not found."
+    saved["instances"] = new_instances
+    if active_id == instance_id:
+        saved["active_instance_id"] = new_instances[0]["id"]
+    _save_raw_config(saved)
+    apply_saved_setup()
+    return True, None
 
 
 def upsert_user(payload: SetupUserCreate) -> SetupUserPublic:
@@ -273,20 +435,25 @@ def check_latest_version(force_refresh: bool = False) -> VersionCheckResponse:
         latest_clean = tag_name.lstrip("vV")
         update_available = _parse_version(latest_clean) > _parse_version(current)
 
-        # Prefer a Windows .zip bundle asset if attached to the release
         assets = data.get("assets") or []
-        download_url = data.get("html_url")
+        html_url = data.get("html_url")
+        windows_installer_url: Optional[str] = None
+        docker_compose_url: Optional[str] = None
+        server_release_url: Optional[str] = None
+
         for asset in assets:
             name = str(asset.get("name") or "").lower()
-            if "windows" in name and name.endswith(".zip"):
-                download_url = asset.get("browser_download_url") or download_url
-                break
-        if download_url == data.get("html_url"):
-            for asset in assets:
-                name = str(asset.get("name") or "").lower()
-                if name.endswith(".zip"):
-                    download_url = asset.get("browser_download_url") or download_url
-                    break
+            dl = asset.get("browser_download_url")
+            if not dl:
+                continue
+            if name.endswith(".exe"):
+                windows_installer_url = dl
+            elif "server" in name and name.endswith(".zip"):
+                server_release_url = dl
+            elif ("docker" in name or "windows" in name) and name.endswith(".zip"):
+                docker_compose_url = dl
+
+        download_url = windows_installer_url or docker_compose_url or server_release_url or html_url
 
         result = VersionCheckResponse(
             current_version=current,
@@ -294,8 +461,11 @@ def check_latest_version(force_refresh: bool = False) -> VersionCheckResponse:
             update_available=update_available,
             latest_version=latest_clean or tag_name,
             release_name=data.get("name") or tag_name,
-            release_url=data.get("html_url"),
+            release_url=html_url,
             download_url=download_url,
+            windows_installer_url=windows_installer_url,
+            docker_compose_url=docker_compose_url,
+            server_release_url=server_release_url,
             published_at=data.get("published_at"),
             release_notes=data.get("body"),
         )

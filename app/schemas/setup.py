@@ -31,6 +31,31 @@ class SetupLoginResponse(BaseModel):
     message: str
 
 
+class OdooInstanceProfile(BaseModel):
+    """Saved Odoo instance / database connection profile (secret masked)."""
+    id: str
+    name: str
+    odoo_url: str
+    odoo_db: str
+    odoo_username: str
+    has_odoo_api_key: bool
+    odoo_api_key_masked: str
+    odoo_ssl_verify: bool = True
+    is_active: bool = False
+
+
+class OdooInstanceUpsert(BaseModel):
+    """Create or update an Odoo instance / database profile."""
+    id: Optional[str] = Field(None, max_length=64)
+    name: str = Field(..., min_length=1, max_length=100)
+    odoo_url: str
+    odoo_db: str
+    odoo_username: str
+    odoo_api_key: Optional[str] = None
+    odoo_ssl_verify: bool = True
+    activate: bool = True
+
+
 class SetupConfigResponse(BaseModel):
     """Current setup configuration returned to the UI (secrets masked)."""
     odoo_url: str
@@ -39,6 +64,11 @@ class SetupConfigResponse(BaseModel):
     has_odoo_api_key: bool
     odoo_api_key_masked: str
     odoo_ssl_verify: bool
+    active_instance_id: Optional[str] = None
+    instances: List[OdooInstanceProfile] = Field(default_factory=list)
+    data_dir: str = ""
+    db_path: str = ""
+    db_exists: bool = False
     email_mode: Literal["smtp", "odoo"]
     smtp_host: str
     smtp_port: int
@@ -96,6 +126,9 @@ class VersionCheckResponse(BaseModel):
     release_name: Optional[str] = None
     release_url: Optional[str] = None
     download_url: Optional[str] = None
+    windows_installer_url: Optional[str] = None
+    docker_compose_url: Optional[str] = None
+    server_release_url: Optional[str] = None
     published_at: Optional[str] = None
     release_notes: Optional[str] = None
     check_error: Optional[str] = None

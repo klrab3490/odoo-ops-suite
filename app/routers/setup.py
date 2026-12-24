@@ -4,6 +4,7 @@ from fastapi import APIRouter, HTTPException, Path, Query
 from app.config import settings
 from app.odoo.client import OdooClient
 from app.schemas.setup import (
+    OdooInstanceUpsert,
     OdooTestRequest,
     OdooTestResponse,
     SetupConfigResponse,
@@ -30,6 +31,30 @@ def get_setup() -> SetupConfigResponse:
 def update_setup(payload: SetupConfigUpdate) -> SetupConfigResponse:
     """Persist setup configuration and immediately reconfigure the Odoo client."""
     return setup_service.update_setup_config(payload)
+
+
+@router.post("/instances", response_model=SetupConfigResponse, summary="Add or Update Odoo Instance/DB")
+def upsert_odoo_instance(payload: OdooInstanceUpsert) -> SetupConfigResponse:
+    """Add or update an Odoo instance/DB profile and optionally activate it."""
+    return setup_service.upsert_instance(payload)
+
+
+@router.post("/instances/{instance_id}/activate", response_model=SetupConfigResponse, summary="Switch Active Odoo Instance")
+def activate_odoo_instance(instance_id: str = Path(..., description="Instance profile ID")):
+    """Switch the active Odoo instance/database immediately."""
+    cfg = setup_service.activate_instance(instance_id)
+    if not cfg:
+        raise HTTPException(status_code=404, detail=f"Instance '{instance_id}' not found.")
+    return cfg
+
+
+@router.delete("/instances/{instance_id}", response_model=SetupConfigResponse, summary="Delete Odoo Instance")
+def delete_odoo_instance(instance_id: str = Path(..., description="Instance profile ID")):
+    """Delete an Odoo instance profile."""
+    ok, err = setup_service.delete_instance(instance_id)
+    if not ok:
+        raise HTTPException(status_code=400, detail=err or "Cannot delete instance.")
+    return setup_service.get_setup_config()
 
 
 @router.post("/test-odoo", response_model=OdooTestResponse, summary="Test Odoo Connection")

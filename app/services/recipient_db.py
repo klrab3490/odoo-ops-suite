@@ -4,11 +4,12 @@ import os
 import sqlite3
 from datetime import datetime
 from typing import Dict, List, Optional, Any
+from app.config import settings
 
 logger = logging.getLogger("app.services.recipient_db")
 
-# Store database in persistent app/data directory
-DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data")
+# Store database in persistent DATA_DIR
+DATA_DIR = settings.DATA_DIR
 DB_FILE = os.path.join(DATA_DIR, "customer_recipients.db")
 
 
@@ -18,8 +19,8 @@ class CustomerRecipientDB:
     Allows querying and auditing exact recipient assignments across accounts.
     """
 
-    def __init__(self, db_path: str = DB_FILE):
-        self.db_path = db_path
+    def __init__(self, db_path: Optional[str] = None):
+        self.db_path = db_path or os.path.join(settings.DATA_DIR, "customer_recipients.db")
         self._ensure_storage()
 
     def _ensure_storage(self) -> None:
