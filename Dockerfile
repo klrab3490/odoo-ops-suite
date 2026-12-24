@@ -15,9 +15,11 @@ COPY --from=uv_bin /uv /uvx /bin/
 WORKDIR /app
 
 # Enable bytecode compilation and unbuffered stdout/stderr
+ARG APP_VERSION=1.0.0
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
-    UV_SYSTEM_PYTHON=1
+    UV_SYSTEM_PYTHON=1 \
+    APP_VERSION=${APP_VERSION}
 
 # Copy dependency specifications first for Docker layer caching
 COPY pyproject.toml requirements.txt ./
