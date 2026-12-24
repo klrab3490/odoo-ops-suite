@@ -1,9 +1,9 @@
 "use client";
 
 import React, { useState, useEffect, useCallback } from "react";
-import { RefreshCw, Send, RotateCcw, Settings, Download } from "lucide-react";
+import { RefreshCw, Send, RotateCcw, Settings, Download, Server } from "lucide-react";
 import { checkBackendHealth, BackendHealthResponse } from "@/lib/api";
-import { VersionCheckResponse } from "@/types/setup";
+import { OdooInstanceProfile, VersionCheckResponse } from "@/types/setup";
 import { buttonStyles } from "./Dialog";
 
 interface NavbarProps {
@@ -12,6 +12,9 @@ interface NavbarProps {
   onRetryFailed: () => void;
   onOpenSetup: (tab?: "odoo" | "users" | "email" | "updates") => void;
   versionInfo?: VersionCheckResponse | null;
+  instances?: OdooInstanceProfile[];
+  activeInstanceId?: string | null;
+  onSwitchInstance?: (instanceId: string) => void;
   isLoading: boolean;
   isFlushing: boolean;
   isRetrying: boolean;
@@ -24,6 +27,9 @@ export function Navbar({
   onRetryFailed,
   onOpenSetup,
   versionInfo,
+  instances = [],
+  activeInstanceId,
+  onSwitchInstance,
   isLoading,
   isFlushing,
   isRetrying,
@@ -135,6 +141,24 @@ export function Navbar({
 
         {/* Actions */}
         <nav className="flex items-center gap-1.5" aria-label="Global actions">
+          {instances.length > 1 && onSwitchInstance && (
+            <div className="hidden lg:flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 ring-1 ring-inset ring-slate-200/80">
+              <Server className="w-3.5 h-3.5 text-teal-700 flex-shrink-0" />
+              <select
+                aria-label="Switch Odoo instance"
+                value={activeInstanceId || ""}
+                onChange={(e) => onSwitchInstance(e.target.value)}
+                className="bg-transparent text-[12.5px] font-medium text-slate-800 focus:outline-none cursor-pointer max-w-[160px]"
+              >
+                {instances.map((inst) => (
+                  <option key={inst.id} value={inst.id}>
+                    {inst.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
           {failedCount > 0 && (
             <button
               type="button"

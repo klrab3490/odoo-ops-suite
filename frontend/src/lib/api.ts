@@ -1,6 +1,7 @@
 import { AuditResponse, CustomerDetailResponse } from "@/types/odoo";
 import { ProductSearchItem, ProductSummaryResponse, SummaryDataSource } from "@/types/summary";
 import {
+  OdooInstanceUpsertPayload,
   OdooTestResponse,
   SetupConfigResponse,
   SetupConfigUpdatePayload,
@@ -506,6 +507,31 @@ export async function updateSetupConfig(
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
+  });
+  return handleResponse<SetupConfigResponse>(res);
+}
+
+export async function upsertOdooInstance(
+  payload: OdooInstanceUpsertPayload
+): Promise<SetupConfigResponse> {
+  const res = await fetch(`${API_BASE}/api/v1/setup/instances`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return handleResponse<SetupConfigResponse>(res);
+}
+
+export async function activateOdooInstance(instanceId: string): Promise<SetupConfigResponse> {
+  const res = await fetch(`${API_BASE}/api/v1/setup/instances/${encodeURIComponent(instanceId)}/activate`, {
+    method: "POST",
+  });
+  return handleResponse<SetupConfigResponse>(res);
+}
+
+export async function deleteOdooInstance(instanceId: string): Promise<SetupConfigResponse> {
+  const res = await fetch(`${API_BASE}/api/v1/setup/instances/${encodeURIComponent(instanceId)}`, {
+    method: "DELETE",
   });
   return handleResponse<SetupConfigResponse>(res);
 }

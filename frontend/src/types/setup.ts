@@ -5,6 +5,29 @@ export interface SetupUserPublic {
   created_at: string;
 }
 
+export interface OdooInstanceProfile {
+  id: string;
+  name: string;
+  odoo_url: string;
+  odoo_db: string;
+  odoo_username: string;
+  has_odoo_api_key: boolean;
+  odoo_api_key_masked: string;
+  odoo_ssl_verify: boolean;
+  is_active: boolean;
+}
+
+export interface OdooInstanceUpsertPayload {
+  id?: string;
+  name: string;
+  odoo_url: string;
+  odoo_db: string;
+  odoo_username: string;
+  odoo_api_key?: string;
+  odoo_ssl_verify: boolean;
+  activate?: boolean;
+}
+
 export interface SetupConfigResponse {
   odoo_url: string;
   odoo_db: string;
@@ -12,6 +35,11 @@ export interface SetupConfigResponse {
   has_odoo_api_key: boolean;
   odoo_api_key_masked: string;
   odoo_ssl_verify: boolean;
+  active_instance_id?: string | null;
+  instances: OdooInstanceProfile[];
+  data_dir: string;
+  db_path: string;
+  db_exists: boolean;
   email_mode: "smtp" | "odoo";
   smtp_host: string;
   smtp_port: number;
@@ -57,6 +85,9 @@ export interface VersionCheckResponse {
   release_name?: string | null;
   release_url?: string | null;
   download_url?: string | null;
+  windows_installer_url?: string | null;
+  docker_compose_url?: string | null;
+  server_release_url?: string | null;
   published_at?: string | null;
   release_notes?: string | null;
   check_error?: string | null;

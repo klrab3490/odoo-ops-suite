@@ -17,17 +17,24 @@ import {
   RefreshCw,
   ExternalLink,
   ShieldCheck,
+  Plus,
+  Server,
+  HardDrive,
 } from "lucide-react";
 import { Dialog, buttonStyles } from "./Dialog";
 import {
+  OdooInstanceProfile,
   OdooTestResponse,
   SetupConfigResponse,
   VersionCheckResponse,
 } from "@/types/setup";
 import {
+  activateOdooInstance,
+  deleteOdooInstance,
   fetchSetupConfig,
   updateSetupConfig,
   testOdooSetupConnection,
+  upsertOdooInstance,
   upsertSetupUser,
   deleteSetupUser,
   fetchVersionCheck,
@@ -61,6 +68,8 @@ export function SetupModal({
   const [config, setConfig] = useState<SetupConfigResponse | null>(null);
 
   // Odoo fields
+  const [editingInstanceId, setEditingInstanceId] = useState<string | null>(null);
+  const [instanceName, setInstanceName] = useState("");
   const [odooUrl, setOdooUrl] = useState("");
   const [odooDb, setOdooDb] = useState("");
   const [odooUsername, setOdooUsername] = useState("");
@@ -92,6 +101,9 @@ export function SetupModal({
 
   const applyConfigData = useCallback((data: SetupConfigResponse) => {
     setConfig(data);
+    const active = data.instances.find((i) => i.is_active) || data.instances[0];
+    setEditingInstanceId(active?.id || null);
+    setInstanceName(active?.name || "Primary Odoo");
     setOdooUrl(data.odoo_url || "");
     setOdooDb(data.odoo_db || "");
     setOdooUsername(data.odoo_username || "");
@@ -171,23 +183,31 @@ export function SetupModal({
   const handleSaveSettings = async () => {
     setIsSaving(true);
     try {
-      const updated = await updateSetupConfig({
-        odoo_url: odooUrl,
-        odoo_db: odooDb,
-        odoo_username: odooUsername,
-        ...(odooApiKey ? { odoo_api_key: odooApiKey } : {}),
-        odoo_ssl_verify: odooSslVerify,
-        email_mode: emailMode,
-        smtp_host: smtpHost,
-        smtp_port: Number(smtpPort) || 587,
-        smtp_user: smtpUser,
-        ...(smtpPassword ? { smtp_password: smtpPassword } : {}),
-        smtp_from_email: smtpFromEmail,
-        smtp_from_name: smtpFromName,
-        require_login: requireLogin,
-      });
-      setConfig(updated);
-      setOdooApiKey("");
+      let updated: SetupConfigResponse;
+      if (tab === "odoo") {
+        updated = await upsertOdooInstance({
+          id: editingInstanceId || undefined,
+          name: instanceName.trim() || odooDb.trim() || "Odoo Instance",
+          odoo_url: odooUrl,
+          odoo_db: odooDb,
+          odoo_username: odooUsername,
+          ...(odooApiKey ? { odoo_api_key: odooApiKey } : {}),
+          odoo_ssl_verify: odooSslVerify,
+          activate: true,
+        });
+      } else {
+        updated = await updateSetupConfig({
+          email_mode: emailMode,
+          smtp_host: smtpHost,
+          smtp_port: Number(smtpPort) || 587,
+          smtp_user: smtpUser,
+          ...(smtpPassword ? { smtp_password: smtpPassword } : {}),
+          smtp_from_email: smtpFromEmail,
+          smtp_from_name: smtpFromName,
+          require_login: requireLogin,
+        });
+      }
+      applyConfigData(updated);
       setSmtpPassword("");
       onToast("Setup saved and Odoo client reconfigured!", "success");
       onSaved();
@@ -196,6 +216,52 @@ export function SetupModal({
       onToast(`Failed to save setup: ${msg}`, "error");
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  const handleSelectInstanceToEdit = (inst: OdooInstanceProfile) => {
+    setEditingInstanceId(inst.id);
+    setInstanceName(inst.name);
+    setOdooUrl(inst.odoo_url);
+    setOdooDb(inst.odoo_db);
+    setOdooUsername(inst.odoo_username);
+    setOdooApiKey("");
+    setOdooSslVerify(inst.odoo_ssl_verify);
+    setTestResult(null);
+  };
+
+  const handleNewInstance = () => {
+    setEditingInstanceId(null);
+    setInstanceName("");
+    setOdooUrl("");
+    setOdooDb("");
+    setOdooUsername("");
+    setOdooApiKey("");
+    setOdooSslVerify(true);
+    setTestResult(null);
+  };
+
+  const handleActivateInstance = async (instanceId: string) => {
+    try {
+      const updated = await activateOdooInstance(instanceId);
+      applyConfigData(updated);
+      onToast("Switched active Odoo instance!", "success");
+      onSaved();
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      onToast(`Failed to switch instance: ${msg}`, "error");
+    }
+  };
+
+  const handleDeleteInstance = async (instanceId: string) => {
+    try {
+      const updated = await deleteOdooInstance(instanceId);
+      applyConfigData(updated);
+      onToast("Removed Odoo instance profile.", "info");
+      onSaved();
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      onToast(`Failed to delete instance: ${msg}`, "error");
     }
   };
 
@@ -333,7 +399,90 @@ export function SetupModal({
             {/* TAB 1: ODOO LOGIN & TOKEN */}
             {tab === "odoo" && (
               <div className="space-y-4">
+                {/* Saved Instances / DB Switcher */}
+                {config && config.instances.length > 0 && (
+                  <div className="rounded-lg bg-slate-50 ring-1 ring-inset ring-slate-200/80 p-3 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[12px] font-semibold text-slate-700 flex items-center gap-1.5">
+                        <Server className="w-3.5 h-3.5 text-teal-700" />
+                        Odoo instances & databases ({config.instances.length})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleNewInstance}
+                        className="inline-flex items-center gap-1 text-[12px] font-medium text-teal-700 hover:text-teal-800"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        Add instance / DB
+                      </button>
+                    </div>
+                    <div className="space-y-1.5">
+                      {config.instances.map((inst) => (
+                        <div
+                          key={inst.id}
+                          className={`flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-[12.5px] ring-1 ring-inset transition ${
+                            inst.is_active
+                              ? "bg-white ring-teal-600/30 shadow-xs"
+                              : "bg-white/60 ring-slate-200/70"
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => handleSelectInstanceToEdit(inst)}
+                            className="text-left min-w-0 flex-1"
+                          >
+                            <div className="flex items-center gap-2">
+                              <span className="font-semibold text-slate-900 truncate">{inst.name}</span>
+                              {inst.is_active && (
+                                <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-teal-50 text-teal-700 ring-1 ring-inset ring-teal-600/20">
+                                  Active
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] text-slate-500 truncate font-mono">
+                              {inst.odoo_db} · {inst.odoo_url}
+                            </div>
+                          </button>
+                          <div className="flex items-center gap-1.5 flex-shrink-0">
+                            {!inst.is_active && (
+                              <button
+                                type="button"
+                                onClick={() => handleActivateInstance(inst.id)}
+                                className="px-2 py-1 rounded text-[11.5px] font-medium bg-slate-900 text-white hover:bg-slate-800"
+                              >
+                                Use
+                              </button>
+                            )}
+                            {config.instances.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteInstance(inst.id)}
+                                className="p-1 text-slate-400 hover:text-rose-600"
+                                aria-label={`Delete ${inst.name}`}
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div className="sm:col-span-2">
+                    <label className="block text-[12.5px] font-medium text-slate-700 mb-1">
+                      Instance label {editingInstanceId === null && <span className="text-teal-700 font-normal">· creating new profile</span>}
+                    </label>
+                    <input
+                      type="text"
+                      value={instanceName}
+                      onChange={(e) => setInstanceName(e.target.value)}
+                      placeholder="e.g. Obaid Gases Prod or My Existing DB"
+                      className="w-full px-3 py-2 text-[13px] rounded-lg bg-slate-50 ring-1 ring-inset ring-slate-200 focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-600/40"
+                    />
+                  </div>
                   <div className="sm:col-span-2">
                     <label className="block text-[12.5px] font-medium text-slate-700 mb-1">
                       Odoo URL
@@ -444,6 +593,15 @@ export function SetupModal({
                         <span>Connection failed: {testResult.error}</span>
                       )}
                     </div>
+                  </div>
+                )}
+
+                {config?.data_dir && (
+                  <div className="rounded-lg bg-slate-50 ring-1 ring-inset ring-slate-200/80 px-3 py-2 text-[11.5px] text-slate-500 flex items-center gap-2">
+                    <HardDrive className="w-3.5 h-3.5 text-slate-400 flex-shrink-0" />
+                    <span className="truncate">
+                      Local DB & config folder: <code className="font-mono text-slate-700">{config.data_dir}</code>
+                    </span>
                   </div>
                 )}
               </div>
@@ -656,16 +814,58 @@ export function SetupModal({
                           <div className="text-[12.5px] text-teal-800 mt-0.5">{activeVersion.release_name}</div>
                         )}
                       </div>
-                      <a
-                        href={activeVersion.download_url || activeVersion.release_url || "#"}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-[12.5px] font-semibold transition"
-                      >
-                        <Download className="w-3.5 h-3.5" />
-                        Download new version
-                        <ExternalLink className="w-3 h-3 opacity-80" />
-                      </a>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {activeVersion.windows_installer_url && (
+                          <a
+                            href={activeVersion.windows_installer_url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-[12px] font-semibold transition"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            Windows App (.exe)
+                            <ExternalLink className="w-3 h-3 opacity-80" />
+                          </a>
+                        )}
+                        {activeVersion.docker_compose_url && (
+                          <a
+                            href={activeVersion.docker_compose_url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[12px] font-semibold transition"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            Docker Compose (.zip)
+                            <ExternalLink className="w-3 h-3 opacity-80" />
+                          </a>
+                        )}
+                        {activeVersion.server_release_url && (
+                          <a
+                            href={activeVersion.server_release_url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-slate-50 text-slate-800 ring-1 ring-inset ring-slate-300 text-[12px] font-semibold transition"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            Server Release (.zip)
+                            <ExternalLink className="w-3 h-3 opacity-80" />
+                          </a>
+                        )}
+                        {!activeVersion.windows_installer_url &&
+                          !activeVersion.docker_compose_url &&
+                          !activeVersion.server_release_url && (
+                            <a
+                              href={activeVersion.download_url || activeVersion.release_url || "#"}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-[12.5px] font-semibold transition"
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                              Download new version
+                              <ExternalLink className="w-3 h-3 opacity-80" />
+                            </a>
+                          )}
+                      </div>
                     </div>
                     {activeVersion.release_notes && (
                       <pre className="text-[12px] text-teal-900/90 whitespace-pre-wrap font-sans bg-white/70 rounded-lg p-3 ring-1 ring-teal-600/10 max-h-40 overflow-y-auto">

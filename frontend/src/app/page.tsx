@@ -14,9 +14,10 @@ import { SummaryView } from "@/components/SummaryView";
 import { SetupModal } from "@/components/SetupModal";
 import { Toast, ToastMessage, ToastType } from "@/components/Toast";
 import { AuditResponse, CustomerAuditItem, ReminderLevel } from "@/types/odoo";
-import { VersionCheckResponse, SetupUserPublic } from "@/types/setup";
+import { VersionCheckResponse, SetupUserPublic, OdooInstanceProfile } from "@/types/setup";
 import { REMINDER_TEMPLATES } from "@/lib/templates";
 import {
+  activateOdooInstance,
   fetchAuditData,
   fetchSetupConfig,
   fetchVersionCheck,
@@ -103,6 +104,8 @@ export default function DashboardPage() {
   const [versionInfo, setVersionInfo] = useState<VersionCheckResponse | null>(null);
   const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false);
   const [isOdooConfigured, setIsOdooConfigured] = useState<boolean>(true);
+  const [instances, setInstances] = useState<OdooInstanceProfile[]>([]);
+  const [activeInstanceId, setActiveInstanceId] = useState<string | null>(null);
   const [loginRequired, setLoginRequired] = useState<boolean>(false);
   const [signedInUser, setSignedInUser] = useState<SetupUserPublic | null>(null);
   const [loginUsername, setLoginUsername] = useState("");
@@ -175,6 +178,8 @@ export default function DashboardPage() {
         if (ignore) return;
         if (cfg) {
           setIsOdooConfigured(cfg.is_configured);
+          setInstances(cfg.instances || []);
+          setActiveInstanceId(cfg.active_instance_id || null);
           setLoginRequired(cfg.require_login && cfg.users.length > 0);
         }
         if (ver) {
@@ -194,6 +199,23 @@ export default function DashboardPage() {
     setSetupInitialTab(tab);
     setSetupOpen(true);
   }, []);
+
+  const handleSwitchInstance = useCallback(
+    async (instanceId: string) => {
+      try {
+        const updated = await activateOdooInstance(instanceId);
+        setInstances(updated.instances || []);
+        setActiveInstanceId(updated.active_instance_id || null);
+        setIsOdooConfigured(updated.is_configured);
+        addToast(`Switched to ${updated.instances.find((i) => i.is_active)?.name || instanceId}`, "success");
+        await loadData();
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        addToast(`Failed to switch instance: ${msg}`, "error");
+      }
+    },
+    [addToast, loadData]
+  );
 
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -466,6 +488,9 @@ export default function DashboardPage() {
         onRetryFailed={handleRetryFailed}
         onOpenSetup={handleOpenSetup}
         versionInfo={versionInfo}
+        instances={instances}
+        activeInstanceId={activeInstanceId}
+        onSwitchInstance={handleSwitchInstance}
         isLoading={isLoading}
         isFlushing={isFlushing}
         isRetrying={isRetrying}
@@ -1354,8 +1379,14 @@ export default function DashboardPage() {
         initialTab={setupInitialTab}
         versionInfo={versionInfo}
         onVersionUpdated={(v) => setVersionInfo(v)}
-        onSaved={() => {
+        onSaved={async () => {
           setIsOdooConfigured(true);
+          const cfg = await fetchSetupConfig().catch(() => null);
+          if (cfg) {
+            setInstances(cfg.instances || []);
+            setActiveInstanceId(cfg.active_instance_id || null);
+            setIsOdooConfigured(cfg.is_configured);
+          }
           loadData();
         }}
         onToast={addToast}
