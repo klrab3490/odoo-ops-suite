@@ -218,20 +218,18 @@ jobs:
       - name: Build PyInstaller bundle (OdooSOA.exe)
         run: |
           pyinstaller --noconfirm windows/odoo_soa.spec
-          mkdir dist\OdooSOA\ui
-          xcopy /E /I /Y frontend\.next\standalone dist\OdooSOA\ui
-          mkdir dist\OdooSOA\ui\.next\static
-          xcopy /E /I /Y frontend\.next\static dist\OdooSOA\ui\.next\static
-          mkdir dist\OdooSOA\ui\public
-          xcopy /E /I /Y frontend\public dist\OdooSOA\ui\public
-          mkdir dist\OdooSOA\node
-          for /f "delims=" %%i in ('where node') do copy /Y "%%i" dist\OdooSOA\node\node.exe
+          New-Item -ItemType Directory -Force -Path dist\OdooSOA\ui\.next\static, dist\OdooSOA\ui\public, dist\OdooSOA\node | Out-Null
+          Copy-Item -Recurse -Force frontend\.next\standalone\* dist\OdooSOA\ui\
+          Copy-Item -Recurse -Force frontend\.next\static\* dist\OdooSOA\ui\.next\static\
+          Copy-Item -Recurse -Force frontend\public\* dist\OdooSOA\ui\public\
+          Copy-Item -Force (Get-Command node).Source dist\OdooSOA\node\node.exe
 
       - name: Build Windows Installer (.exe) with Inno Setup
-        shell: cmd
         run: |
-          mkdir release-assets
-          iscc /DMyAppVersion=${{ needs.resolve-version.outputs.version }} windows\installer.iss
+          New-Item -ItemType Directory -Force -Path release-assets | Out-Null
+          $isccCmd = Get-Command iscc -ErrorAction SilentlyContinue
+          $iscc = if ($isccCmd) { $isccCmd.Source } else { "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" }
+          & $iscc "/DMyAppVersion=${{ needs.resolve-version.outputs.version }}" windows\installer.iss
 
       - name: Upload Windows Installer artifact
         uses: actions/upload-artifact@v4
