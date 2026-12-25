@@ -273,3 +273,83 @@ To run the unit test suite:
 ```bash
 .venv/bin/python3 -m unittest discover tests
 ```
+
+---
+
+## 📖 New User Setup & Usage Guide
+
+### 1. Choose How You Want to Run It
+
+Every version published on **GitHub Releases** includes three ready-to-use packages:
+
+#### Option A: Windows Desktop App (Recommended — No Docker Needed)
+1. Download **`OdooSOA-Setup-v<version>.exe`** from the latest GitHub Release.
+2. Double-click the installer and follow the wizard (creates Start Menu and Desktop shortcuts).
+3. Launch **Odoo SOA Dashboard**. It opens automatically in an app window at `http://127.0.0.1:3004`.
+4. Your settings, Odoo instances, user logins, and local database are stored persistently in:
+   ```text
+   %LOCALAPPDATA%\OdooSOA\data
+   ```
+
+#### Option B: Docker Compose (Windows / Mac / Linux)
+1. Install **Docker Desktop**.
+2. Download **`odoo-docker-compose-v<version>.zip`** from the latest GitHub Release and extract it.
+3. On Windows, double-click **`start-windows.bat`** (or run `docker compose pull && docker compose up -d`).
+4. Open `http://localhost:3004`. Your persistent data lives in `./data`.
+
+#### Option C: Production Server (Cloudflare Tunnel + Access)
+1. Download **`odoo-server-v<version>.zip`** from the latest GitHub Release and extract it on your server.
+2. Copy `.env.example` to `.env` and fill in `API_KEY`, `CLOUDFLARE_TUNNEL_TOKEN`, `CF_ACCESS_TEAM_DOMAIN`, and `CF_ACCESS_AUD`.
+3. Create a writable `./data` folder (`mkdir -p data`) so your Odoo instances, user logins, and SQLite DB persist across upgrades.
+4. Run:
+   ```bash
+   docker compose -f docker-compose.server.yml pull
+   docker compose -f docker-compose.server.yml up -d
+   ```
+
+---
+
+### 2. First-Time Setup (Odoo Login, Token & Existing DB)
+
+When you open the dashboard for the first time, click **Setup** in the top-right navigation bar:
+
+1. **Odoo Login & Token tab**:
+   - **Instance label**: Give your connection a name (e.g., `Production`, `Company 2`, or `My Existing DB`).
+   - **Odoo URL**: Your Odoo server URL (e.g., `https://your-company.odoo.com`).
+   - **Database name**: Your Odoo database name.
+   - **Odoo username / email**: Your Odoo login email.
+   - **Odoo API token / password**: Generate an API Key in Odoo under **Avatar → Preferences / Profile → Account Security → New API Key**, then paste it here.
+   - Click **Test connection** to verify connectivity and UID, then click **Save setup**.
+2. **Multiple Odoo Instances / Own Existing DB**:
+   - Click **Add instance / DB** in the Setup modal to add a second Odoo instance or your own existing Odoo database.
+   - Use **Use** in Setup—or the **Instance switcher** dropdown in the top navbar—to switch between instances live without restarting.
+   - If you already have an existing `customer_recipients.db`, place it in your `data` folder (`%LOCALAPPDATA%\OdooSOA\data` on Windows App, or `./data` in Docker/Server).
+3. **User Logins tab (Optional Dashboard Lock)**:
+   - Add local user accounts (`username`, `display name`, `password`, `role`).
+   - Check **Require user login** and click **Save setup** if you want users to sign in before viewing the dashboard.
+4. **Email / SMTP tab**:
+   - Choose **Direct SMTP** (e.g., Gmail/Microsoft 365 app password) or **Odoo Mail Engine (`mail.mail`)** and save.
+
+---
+
+### 3. Using the Dashboard
+
+- **Dispatch**: Filter customers with outstanding balances, pick a reminder template, add an optional note, preview emails, and send Statements of Account (with PDF attached).
+- **Monthly breakdown**: Inspect pending invoices month-by-month per customer.
+- **Delivery audit**: Verify which emails were delivered, pending, or failed, flush the outgoing queue, or retry failed emails in one click.
+- **Unmapped payments**: Match unallocated customer payments to open invoices.
+- **Summary**: Search any product by name or SKU code (e.g., `CGR05` for *Carbon Dioxide Refilling 0.5 kg*), filter by **Month**, **Year**, **Custom range**, or **All time**, and switch between **Invoices & Bills** or **PO & SO Orders** to see:
+  - Total units **Purchased** & purchase line/document counts
+  - Total units **Sold** & sales line/document counts
+  - **Product line used** (total times the product line appeared across all documents)
+  - **Net movement (Purchased − Sold)**, monthly breakdown, and CSV export
+- **Price lists & Company data**: Manage customer price lists, compare invoiced prices, and update company profile details in Odoo.
+
+---
+
+### 4. Updating to a New Version
+
+- The dashboard automatically checks GitHub Releases. When a new version is published, an **Update** badge and banner appear with direct download links for **Windows App (.exe)**, **Docker Compose (.zip)**, and **Server Release (.zip)**.
+- **Windows App**: Run the new `OdooSOA-Setup-v<version>.exe` installer; your data in `%LOCALAPPDATA%\OdooSOA\data` is preserved.
+- **Docker Compose**: Double-click `update-windows.bat` (or run `docker compose pull && docker compose up -d`).
+
