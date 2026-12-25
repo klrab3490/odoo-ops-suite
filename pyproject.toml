@@ -1,5 +1,5 @@
 [project]
-name = "odoo-soa-api"
+name = "odoo-ops-suite"
 version = "1.0.1"
 description = "Odoo Outstanding Statement (SOA) Email Delivery & Verification API"
 readme = "README.md"

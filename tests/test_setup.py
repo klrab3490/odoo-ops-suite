@@ -143,21 +143,21 @@ class TestSetupAPI(unittest.TestCase):
         mock_resp.json.return_value = {
             "tag_name": "v9.9.0",
             "name": "Release v9.9.0",
-            "html_url": "https://github.com/klrab3490/odoo/releases/tag/v9.9.0",
+            "html_url": "https://github.com/klrab3490/odoo-ops-suite/releases/tag/v9.9.0",
             "published_at": "2026-12-24T12:00:00Z",
             "body": "Windows Docker release",
             "assets": [
                 {
                     "name": "OdooSOA-Setup-v9.9.0.exe",
-                    "browser_download_url": "https://github.com/klrab3490/odoo/releases/download/v9.9.0/OdooSOA-Setup-v9.9.0.exe",
+                    "browser_download_url": "https://github.com/klrab3490/odoo-ops-suite/releases/download/v9.9.0/OdooSOA-Setup-v9.9.0.exe",
                 },
                 {
                     "name": "odoo-docker-compose-v9.9.0.zip",
-                    "browser_download_url": "https://github.com/klrab3490/odoo/releases/download/v9.9.0/odoo-docker-compose-v9.9.0.zip",
+                    "browser_download_url": "https://github.com/klrab3490/odoo-ops-suite/releases/download/v9.9.0/odoo-docker-compose-v9.9.0.zip",
                 },
                 {
                     "name": "odoo-server-v9.9.0.zip",
-                    "browser_download_url": "https://github.com/klrab3490/odoo/releases/download/v9.9.0/odoo-server-v9.9.0.zip",
+                    "browser_download_url": "https://github.com/klrab3490/odoo-ops-suite/releases/download/v9.9.0/odoo-server-v9.9.0.zip",
                 },
             ],
         }

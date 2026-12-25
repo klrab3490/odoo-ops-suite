@@ -789,7 +789,7 @@ export function SetupModal({
                       v{activeVersion?.current_version || "1.0.0"}
                     </div>
                     <div className="text-[11.5px] text-slate-400 mt-0.5">
-                      GitHub repo: {activeVersion?.github_repo || "klrab3490/odoo"}
+                      GitHub repo: {activeVersion?.github_repo || "klrab3490/odoo-ops-suite"}
                     </div>
                   </div>
                   <button
