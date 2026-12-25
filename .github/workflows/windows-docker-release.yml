@@ -173,11 +173,23 @@ jobs:
           (cd compose-bundle && zip -r "../release-assets/odoo-docker-compose-${TAG}.zip" .)
 
           # 2. Production Server Bundle (Cloudflare Tunnel + Hardened Compose)
-          sed -e "s|build:\n      context: .\n      dockerfile: Dockerfile|image: ghcr.io/${OWNER}/odoo-api:${VER}|g" \
-              docker-compose.server.yml > server-bundle/docker-compose.server.yml
+          python3 - <<PYEOF
+          with open("docker-compose.server.yml", "r", encoding="utf-8") as f:
+              content = f.read()
+          content = content.replace(
+              "    build:\n      context: .\n      dockerfile: Dockerfile",
+              "    image: ghcr.io/${OWNER}/odoo-api:${VER}",
+          )
+          content = content.replace(
+              "    build:\n      context: ./frontend\n      dockerfile: Dockerfile",
+              "    image: ghcr.io/${OWNER}/odoo-ui:${VER}",
+          )
+          with open("server-bundle/docker-compose.server.yml", "w", encoding="utf-8") as f:
+              f.write(content)
+          PYEOF
           cp .env.example server-bundle/.env.example || true
           cat > server-bundle/README-SERVER.txt <<EOF
-          Odoo SOA & Summary Dashboard - Server Release (${TAG})
+          Odoo Ops Suite - Server Release (${TAG})
           ======================================================
           1. Copy .env.example to .env and configure API_KEY, CLOUDFLARE_TUNNEL_TOKEN, CF_ACCESS_TEAM_DOMAIN, CF_ACCESS_AUD.
           2. Create ./data directory so your Odoo instances, tokens, user logins, and SQLite DB persist.
