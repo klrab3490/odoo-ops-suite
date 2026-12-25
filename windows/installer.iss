@@ -11,8 +11,8 @@ DefaultDirName={localappdata}\Programs\OdooSOA
 DefaultGroupName=Odoo SOA Dashboard
 OutputDir=..\release-assets
 OutputBaseFilename=OdooSOA-Setup-v{#MyAppVersion}
-Compression=lzma2
-SolidCompression=yes
+Compression=lzma2/fast
+SolidCompression=no
 WizardStyle=modern
 PrivilegesRequired=lowest
 
