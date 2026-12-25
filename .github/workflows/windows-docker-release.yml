@@ -241,11 +241,17 @@ jobs:
     needs: [resolve-version, package-docker-server-bundles, windows-native-installer]
     runs-on: ubuntu-latest
     steps:
-      - name: Download all release artifacts
+      - name: Download Docker & Server release artifacts
         uses: actions/download-artifact@v4
         with:
+          name: docker-server-assets
           path: all-assets
-          merge-multiple: true
+
+      - name: Download Windows Installer artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-installer-asset
+          path: all-assets
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
