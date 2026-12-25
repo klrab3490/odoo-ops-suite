@@ -2,14 +2,14 @@ name: Build & Publish Releases (Server, Docker Compose & Windows App)
 
 on:
   push:
-    tags:
-      - "v*.*.*"
+    branches:
+      - main
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version tag (e.g. v1.1.0)"
-        required: true
-        default: "v1.0.1"
+        description: "Release version tag (optional, defaults to pyproject.toml version)"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -23,12 +23,16 @@ jobs:
       version: ${{ steps.ver.outputs.version }}
       owner_lc: ${{ steps.ver.outputs.owner_lc }}
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
       - id: ver
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ github.event.inputs.version }}" ]; then
             TAG="${{ github.event.inputs.version }}"
           else
-            TAG="${GITHUB_REF_NAME}"
+            VER=$(grep -E '^version\s*=' pyproject.toml | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
+            TAG="v${VER}"
           fi
           CLEAN_VER="${TAG#v}"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
@@ -241,17 +245,11 @@ jobs:
     needs: [resolve-version, package-docker-server-bundles, windows-native-installer]
     runs-on: ubuntu-latest
     steps:
-      - name: Download Docker & Server release artifacts
+      - name: Download all release artifacts
         uses: actions/download-artifact@v4
         with:
-          name: docker-server-assets
           path: all-assets
-
-      - name: Download Windows Installer artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: windows-installer-asset
-          path: all-assets
+          merge-multiple: true
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2

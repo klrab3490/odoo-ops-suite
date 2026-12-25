@@ -1,6 +1,6 @@
 [project]
 name = "odoo-soa-api"
-version = "1.0.0"
+version = "1.0.1"
 description = "Odoo Outstanding Statement (SOA) Email Delivery & Verification API"
 readme = "README.md"
 requires-python = ">=3.9"
