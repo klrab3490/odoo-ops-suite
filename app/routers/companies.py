@@ -58,6 +58,43 @@ def list_companies():
         raise HTTPException(status_code=500, detail=f"Failed to fetch companies: {str(e)}")
 
 
+@router.get("/logo", summary="Get Active Odoo Company Logo")
+def get_company_logo() -> Dict[str, Optional[str]]:
+    """Fetch the primary Odoo company name and base64 logo data URL."""
+    try:
+        records = odoo_client.search_read(
+            "res.company",
+            domain=[],
+            fields=["id", "name", "logo"],
+            order="id asc",
+            limit=1,
+        )
+        if not records:
+            return {"company_name": None, "logo_data_url": None}
+        rec = records[0]
+        raw_logo = rec.get("logo")
+        company_name = rec.get("name") or None
+        if not raw_logo or not isinstance(raw_logo, str):
+            return {"company_name": company_name, "logo_data_url": None}
+
+        if raw_logo.startswith("/9j/"):
+            mime = "image/jpeg"
+        elif raw_logo.startswith("PHN2"):
+            mime = "image/svg+xml"
+        elif raw_logo.startswith("UklGR"):
+            mime = "image/webp"
+        else:
+            mime = "image/png"
+
+        return {
+            "company_name": company_name,
+            "logo_data_url": f"data:{mime};base64,{raw_logo}",
+        }
+    except Exception as e:
+        logger.debug(f"Could not fetch Odoo company logo: {e}")
+        return {"company_name": None, "logo_data_url": None}
+
+
 @router.get("/metadata/locations", response_model=LocationMetadataResponse, summary="Get Countries & States")
 def get_locations_metadata(country_id: Optional[int] = None):
     """Retrieve countries and states for company address configuration."""

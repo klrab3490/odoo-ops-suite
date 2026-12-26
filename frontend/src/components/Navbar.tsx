@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useCallback } from "react";
 import { RefreshCw, Send, RotateCcw, Settings, Download, Server } from "lucide-react";
-import { checkBackendHealth, BackendHealthResponse } from "@/lib/api";
+import { checkBackendHealth, fetchCompanyLogo, BackendHealthResponse } from "@/lib/api";
 import { OdooInstanceProfile, VersionCheckResponse } from "@/types/setup";
 import { buttonStyles } from "./Dialog";
 
@@ -37,11 +37,19 @@ export function Navbar({
 }: NavbarProps) {
   const [health, setHealth] = useState<BackendHealthResponse | null>(null);
   const [isCheckingHealth, setIsCheckingHealth] = useState(true);
+  const [companyLogo, setCompanyLogo] = useState<{
+    company_name: string | null;
+    logo_data_url: string | null;
+  } | null>(null);
 
   const loadHealth = useCallback(async () => {
     try {
-      const data = await checkBackendHealth();
+      const [data, logo] = await Promise.all([
+        checkBackendHealth(),
+        fetchCompanyLogo().catch(() => null),
+      ]);
       setHealth(data);
+      if (logo) setCompanyLogo(logo);
     } catch (err: unknown) {
       setHealth({
         status: "offline",
@@ -60,8 +68,14 @@ export function Navbar({
 
     async function syncHealth() {
       try {
-        const data = await checkBackendHealth();
-        if (isMounted) setHealth(data);
+        const [data, logo] = await Promise.all([
+          checkBackendHealth(),
+          fetchCompanyLogo().catch(() => null),
+        ]);
+        if (isMounted) {
+          setHealth(data);
+          if (logo) setCompanyLogo(logo);
+        }
       } catch (err: unknown) {
         if (isMounted) {
           setHealth({
@@ -95,48 +109,68 @@ export function Navbar({
   return (
     <header className="sticky top-0 z-30 bg-white/85 backdrop-blur-md border-b border-slate-200/80">
       <div className="mx-auto max-w-[1600px] px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
-        {/* Brand */}
-        <div className="flex items-center gap-4 min-w-0">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/logo.png" alt="Obaid Gases LLC" className="h-8 w-auto object-contain flex-shrink-0" />
-          <div className="hidden sm:block h-6 w-px bg-slate-200" />
-          <div className="hidden sm:block min-w-0">
-            <div className="text-[14px] font-semibold tracking-tight text-slate-900 leading-tight">
-              Statement dispatcher
-            </div>
-            <div className="flex items-center gap-1.5 text-[12px] text-slate-500 leading-tight mt-0.5">
-              {isCheckingHealth && !health ? (
-                <>
-                  <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
-                  <span>Checking Odoo…</span>
-                </>
-              ) : isConnected ? (
-                <span
-                  className="flex items-center gap-1.5 cursor-help"
-                  title={`Odoo ${health?.odoo?.server_version || "18.0"} connected to database "${health?.odoo?.database}" as user "${health?.odoo?.username}" (UID: ${health?.odoo?.authenticated_uid})`}
-                >
-                  <span className="relative flex w-1.5 h-1.5">
-                    <span className="absolute inset-0 rounded-full bg-emerald-400 animate-ping opacity-60" />
-                    <span className="relative w-1.5 h-1.5 rounded-full bg-emerald-500" />
+        {/* Brand: Platform Logo + Live Odoo Company Logo */}
+        <div className="flex items-center gap-3.5 min-w-0">
+          <div className="flex items-center gap-2.5 flex-shrink-0">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/platform-logo.png"
+              alt="Odoo Ops Suite"
+              className="h-8 w-8 object-contain rounded-lg flex-shrink-0"
+            />
+            <div className="min-w-0">
+              <div className="text-[14px] font-semibold tracking-tight text-slate-900 leading-tight">
+                Odoo Ops Suite
+              </div>
+              <div className="flex items-center gap-1.5 text-[11.5px] text-slate-500 leading-tight mt-0.5">
+                {isCheckingHealth && !health ? (
+                  <>
+                    <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
+                    <span>Checking Odoo…</span>
+                  </>
+                ) : isConnected ? (
+                  <span
+                    className="flex items-center gap-1.5 cursor-help"
+                    title={`Odoo ${health?.odoo?.server_version || "18.0"} connected to database "${health?.odoo?.database}" as user "${health?.odoo?.username}" (UID: ${health?.odoo?.authenticated_uid})`}
+                  >
+                    <span className="relative flex w-1.5 h-1.5">
+                      <span className="absolute inset-0 rounded-full bg-emerald-400 animate-ping opacity-60" />
+                      <span className="relative w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                    </span>
+                    <span>
+                      Odoo {health?.odoo?.server_version?.split("-")[0] || "18.0"} connected
+                      {health?.odoo?.database ? (
+                        <span className="text-slate-400"> · {health.odoo.database}</span>
+                      ) : null}
+                    </span>
                   </span>
-                  <span>
-                    Odoo {health?.odoo?.server_version?.split("-")[0] || "18.0"} connected
-                    {health?.odoo?.database ? (
-                      <span className="text-slate-400"> · {health.odoo.database}</span>
-                    ) : null}
+                ) : (
+                  <span
+                    className="flex items-center gap-1.5 text-rose-600 cursor-help"
+                    title={health?.odoo?.error ? `Connection error: ${health.odoo.error}` : "Odoo XML-RPC unreachable"}
+                  >
+                    <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
+                    <span>Odoo disconnected</span>
                   </span>
-                </span>
-              ) : (
-                <span
-                  className="flex items-center gap-1.5 text-rose-600 cursor-help"
-                  title={health?.odoo?.error ? `Connection error: ${health.odoo.error}` : "Odoo XML-RPC unreachable"}
-                >
-                  <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
-                  <span>Odoo disconnected</span>
-                </span>
-              )}
+                )}
+              </div>
             </div>
           </div>
+
+          {companyLogo?.logo_data_url && (
+            <>
+              <div className="hidden sm:block h-6 w-px bg-slate-200" />
+              <div className="hidden sm:flex items-center gap-2 min-w-0">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={companyLogo.logo_data_url}
+                  alt={companyLogo.company_name || "Odoo Company"}
+                  title={companyLogo.company_name || "Connected Odoo Company"}
+                  className="h-8 max-w-[140px] w-auto object-contain flex-shrink-0"
+                />
+              </div>
+            </>
+          )}
         </div>
 
         {/* Actions */}

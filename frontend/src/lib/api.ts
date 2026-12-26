@@ -590,6 +590,14 @@ export async function fetchVersionCheck(refresh: boolean = false): Promise<Versi
   return handleResponse<VersionCheckResponse>(res);
 }
 
+export async function fetchCompanyLogo(): Promise<{
+  company_name: string | null;
+  logo_data_url: string | null;
+}> {
+  const res = await fetch(`${API_BASE}/api/v1/companies/logo`, { cache: "no-store" });
+  return handleResponse<{ company_name: string | null; logo_data_url: string | null }>(res);
+}
+
 
 
 
