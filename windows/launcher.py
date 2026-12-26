@@ -5,6 +5,7 @@ Runs FastAPI (uvicorn) + Next.js standalone UI silently in the background
 and opens the dashboard in a single Edge App Mode window.
 """
 import ctypes
+import json
 import os
 import shutil
 import socket
@@ -13,6 +14,8 @@ import sys
 import threading
 import time
 import traceback
+import urllib.error
+import urllib.request
 import webbrowser
 from typing import Optional
 
@@ -77,6 +80,73 @@ def _wait_for_port(host: str, port: int, timeout: float = 25.0) -> bool:
                 return True
         except OSError:
             time.sleep(0.25)
+    return False
+
+
+_STATE_PATH = os.path.join(_DATA_DIR, "launcher_state.json")
+_INSTANCE_MUTEX = None  # held for the life of the process
+
+
+def _acquire_single_instance() -> bool:
+    """
+    True if this is the only running launcher. A second launch (e.g. opening the app
+    while an earlier session still runs in the background) used to start a second
+    backend and UI server that fought over the same ports, which could leave the window
+    on a server that was shutting down and show "Not Found".
+    """
+    global _INSTANCE_MUTEX
+    if sys.platform != "win32":
+        return True
+    try:
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateMutexW.restype = ctypes.c_void_p
+        kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_bool, ctypes.c_wchar_p]
+        handle = kernel32.CreateMutexW(None, False, "Local\\OdooOpsSuite.Launcher")
+        if not handle:
+            return True
+        if ctypes.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
+            return False
+        _INSTANCE_MUTEX = handle
+        return True
+    except Exception as exc:
+        _log(f"Warning: single-instance check failed: {exc}")
+        return True
+
+
+def _write_state(url: str) -> None:
+    try:
+        with open(_STATE_PATH, "w", encoding="utf-8") as f:
+            json.dump({"url": url, "pid": os.getpid()}, f)
+    except Exception as exc:
+        _log(f"Warning: could not write launcher state: {exc}")
+
+
+def _clear_state() -> None:
+    try:
+        os.remove(_STATE_PATH)
+    except OSError:
+        pass
+
+
+def _read_state_url() -> Optional[str]:
+    try:
+        with open(_STATE_PATH, "r", encoding="utf-8") as f:
+            return json.load(f).get("url")
+    except Exception:
+        return None
+
+
+def _wait_for_http_ok(url: str, timeout: float) -> bool:
+    """Wait until `url` answers with a non-error HTTP status (the page is really being served)."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            with urllib.request.urlopen(url, timeout=3.0) as resp:
+                if resp.status < 400:
+                    return True
+        except (urllib.error.URLError, OSError, ValueError):
+            pass
+        time.sleep(0.5)
     return False
 
 
@@ -200,9 +270,31 @@ def _choose_ui_port(preferred: int) -> int:
     raise RuntimeError(f"No free port found for the UI near {preferred}.")
 
 
-def _open_app_window(url: str) -> Optional[subprocess.Popen]:
+def _edge_profile_dir() -> str:
     local_app_data = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
-    edge_profile = os.path.join(local_app_data, "OdooSOA", "edge-profile")
+    return os.path.join(local_app_data, "OdooSOA", "edge-profile")
+
+
+def _edge_profile_in_use() -> bool:
+    """
+    True while any Edge window/process uses the app's profile. Edge holds the profile's
+    `lockfile` open (without delete sharing) while it runs, so it can only be removed
+    once every window of the app is closed. Removing a stale, unused lockfile is harmless.
+    """
+    lock_path = os.path.join(_edge_profile_dir(), "lockfile")
+    if not os.path.exists(lock_path):
+        return False
+    try:
+        os.remove(lock_path)
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
+def _open_app_window(url: str) -> Optional[subprocess.Popen]:
+    edge_profile = _edge_profile_dir()
     os.makedirs(edge_profile, exist_ok=True)
 
     edge_candidates = [
@@ -228,7 +320,29 @@ def _open_app_window(url: str) -> Optional[subprocess.Popen]:
     return None
 
 
+def _open_existing_instance() -> None:
+    """Another launcher is already running: open a window on it instead of starting a second copy."""
+    deadline = time.time() + 45.0
+    url = None
+    while time.time() < deadline:
+        url = _read_state_url()
+        if url and _wait_for_http_ok(url, timeout=2.0):
+            _log(f"Odoo Ops Suite is already running; opening a window at {url}")
+            _open_app_window(url)
+            return
+        time.sleep(0.5)
+    _show_error_box(
+        "Odoo Ops Suite is already running but its window could not be opened.\n\n"
+        "Close it from Task Manager (OdooSOA) and start it again.\n\n"
+        f"Log: {_LOG_PATH}"
+    )
+
+
 def main() -> None:
+    if not _acquire_single_instance():
+        _open_existing_instance()
+        return
+
     api_port = int(os.environ.get("PORT", "9000"))
     ui_port = int(os.environ.get("UI_PORT", "3004"))
     os.environ["PORT"] = str(api_port)
@@ -279,8 +393,9 @@ def main() -> None:
         _kill_ui_with_launcher(ui_proc)
         # Let the auto-updater stop the UI before it exits the app.
         os.environ["ODOO_SOA_UI_PID"] = str(ui_proc.pid)
-        if not _wait_for_port("127.0.0.1", ui_port, timeout=25.0):
-            _log(f"Warning: UI server did not respond on 127.0.0.1:{ui_port} within 25s")
+        # Wait for real HTTP responses, not just an open port, before showing the window.
+        if not _wait_for_http_ok(f"http://127.0.0.1:{ui_port}/", timeout=45.0):
+            _log(f"Warning: UI server did not serve pages on 127.0.0.1:{ui_port} within 45s")
         if ui_proc.poll() is not None:
             raise RuntimeError(
                 f"The UI server exited during startup (code {ui_proc.returncode}); "
@@ -291,21 +406,35 @@ def main() -> None:
         _log(f"Warning: Next.js server.js not found at {server_js}; falling back to API URL.")
         target_url = f"http://127.0.0.1:{api_port}"
 
+    _write_state(target_url)
     app_win_proc = _open_app_window(target_url)
     _log(f"Odoo Ops Suite running at {target_url}")
 
+    # One server, many windows: later launches open extra windows on these servers
+    # (see _open_existing_instance), so the app is only closed once no Edge process holds
+    # its profile. The msedge.exe we start can also exit at once when Edge is already
+    # running for the profile (it hands the window over); treating that as "closed" used
+    # to stop the servers under the new window, which then showed "Not Found".
+    started_at = time.time()
+    closed_checks = 0
     try:
         while True:
             time.sleep(1.0)
             if app_win_proc is not None and app_win_proc.poll() is not None:
-                _log("App window closed; shutting down background servers.")
-                break
+                if time.time() - started_at > 15.0 and not _edge_profile_in_use():
+                    closed_checks += 1
+                else:
+                    closed_checks = 0
+                if closed_checks >= 3:
+                    _log("All app windows closed; shutting down background servers.")
+                    break
             if ui_proc is not None and ui_proc.poll() is not None:
                 _log(f"UI process exited with code {ui_proc.returncode}")
                 break
     except KeyboardInterrupt:
         pass
     finally:
+        _clear_state()
         api_server.should_exit = True
         if ui_proc is not None and ui_proc.poll() is None:
             ui_proc.terminate()
