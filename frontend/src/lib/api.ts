@@ -32,7 +32,8 @@ export async function fetchAuditData(
   minBalance: number = 0.01,
   date?: string,
   period: string = "this_month",
-  minInvoiceAgeDays: number = 30
+  minInvoiceAgeDays: number = 30,
+  debitorOnly: boolean = true
 ): Promise<AuditResponse> {
   const params = new URLSearchParams();
   if (minBalance) params.append("min_balance", minBalance.toString());
@@ -44,6 +45,7 @@ export async function fetchAuditData(
   if (minInvoiceAgeDays) {
     params.append("min_invoice_age_days", minInvoiceAgeDays.toString());
   }
+  params.append("debitor_only", debitorOnly ? "true" : "false");
 
   const url = `${API_BASE}/api/v1/emails/audit-outstanding${params.toString() ? `?${params.toString()}` : ""}`;
   const res = await fetch(url, { cache: "no-store" });
