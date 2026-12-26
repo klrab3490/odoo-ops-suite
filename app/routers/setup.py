@@ -1,7 +1,6 @@
 import logging
 from fastapi import APIRouter, HTTPException, Path, Query
 
-from app.config import settings
 from app.odoo.client import OdooClient
 from app.schemas.setup import (
     OdooInstanceUpsert,
@@ -61,7 +60,16 @@ def delete_odoo_instance(instance_id: str = Path(..., description="Instance prof
 @router.post("/test-odoo", response_model=OdooTestResponse, summary="Test Odoo Connection")
 def test_odoo_connection(payload: OdooTestRequest) -> OdooTestResponse:
     """Test Odoo XML-RPC connectivity and authentication without saving."""
-    api_key = payload.odoo_api_key if payload.odoo_api_key else settings.ODOO_API_KEY
+    # Never fall back to the active instance's key: that would send a stored credential
+    # to whatever URL the caller names. Only reuse a key saved for this exact URL/DB/user.
+    api_key = payload.odoo_api_key or setup_service.find_saved_api_key(
+        payload.odoo_url, payload.odoo_db, payload.odoo_username
+    )
+    if not api_key:
+        return OdooTestResponse(
+            connected=False,
+            error="Enter the API key or password for this Odoo instance to test the connection.",
+        )
     test_client = OdooClient(
         url=payload.odoo_url.strip().rstrip("/"),
         db=payload.odoo_db.strip(),

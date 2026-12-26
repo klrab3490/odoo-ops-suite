@@ -34,6 +34,12 @@ logger = logging.getLogger("app.setup")
 SETUP_FILE_PATH: Optional[str] = None
 
 _VERSION_CACHE: Dict[str, Any] = {"timestamp": 0.0, "data": None}
+
+# Credentials from .env as loaded at startup, before any saved instance overwrites
+# `settings`. Used only for the 'primary' profile when that profile has no key saved.
+_ENV_ODOO_URL = (settings.ODOO_URL or "").rstrip("/")
+_ENV_ODOO_DB = settings.ODOO_DB
+_ENV_ODOO_API_KEY = settings.ODOO_API_KEY
 _VERSION_CACHE_TTL = 900.0  # 15 minutes
 
 
@@ -123,12 +129,50 @@ def _ensure_instances_list(saved: Dict[str, Any]) -> Tuple[List[Dict[str, Any]],
     return [primary], "primary"
 
 
+def _instance_api_key(inst: Dict[str, Any]) -> str:
+    """
+    The API key that belongs to this instance profile, never another instance's.
+    A profile without a key gets an empty key (authentication then fails), so the
+    previously active instance's key is never sent to this instance's URL.
+    """
+    key = inst.get("odoo_api_key")
+    if key:
+        return str(key)
+    if (
+        inst.get("id") == "primary"
+        and str(inst.get("odoo_url") or "").rstrip("/") == _ENV_ODOO_URL
+        and str(inst.get("odoo_db") or "") == _ENV_ODOO_DB
+    ):
+        return _ENV_ODOO_API_KEY or ""
+    return ""
+
+
+def find_saved_api_key(odoo_url: str, odoo_db: str, odoo_username: str) -> Optional[str]:
+    """
+    Saved API key of the profile that matches this exact URL, DB and username, if any.
+    Lets the Setup modal test a saved profile without retyping its key, without ever
+    sending a stored key to a URL it was not saved for.
+    """
+    url = (odoo_url or "").strip().rstrip("/").lower()
+    db = (odoo_db or "").strip()
+    user = (odoo_username or "").strip().lower()
+    instances, _ = _ensure_instances_list(_load_raw_config())
+    for inst in instances:
+        if (
+            str(inst.get("odoo_url") or "").strip().rstrip("/").lower() == url
+            and str(inst.get("odoo_db") or "").strip() == db
+            and str(inst.get("odoo_username") or "").strip().lower() == user
+        ):
+            key = _instance_api_key(inst)
+            return key or None
+    return None
+
+
 def _apply_instance_to_runtime(inst: Dict[str, Any]) -> None:
     settings.ODOO_URL = str(inst.get("odoo_url") or settings.ODOO_URL).rstrip("/")
     settings.ODOO_DB = str(inst.get("odoo_db") or settings.ODOO_DB)
     settings.ODOO_USERNAME = str(inst.get("odoo_username") or settings.ODOO_USERNAME)
-    if inst.get("odoo_api_key"):
-        settings.ODOO_API_KEY = str(inst["odoo_api_key"])
+    settings.ODOO_API_KEY = _instance_api_key(inst)
     if "odoo_ssl_verify" in inst:
         settings.ODOO_SSL_VERIFY = bool(inst["odoo_ssl_verify"])
 
