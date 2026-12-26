@@ -253,5 +253,22 @@ class TestSetupAPI(unittest.TestCase):
         mock_timer.return_value.start.assert_called_once()
 
 
+    @patch("app.services.setup_service.os._exit")
+    @patch("app.services.setup_service.subprocess.run")
+    def test_update_exit_stops_ui_server_first(self, mock_run, mock_exit):
+        with patch.dict(os.environ, {"ODOO_SOA_UI_PID": "4242"}, clear=False):
+            setup_service._stop_ui_and_exit()
+        self.assertEqual(mock_run.call_args.args[0], ["taskkill", "/PID", "4242", "/T", "/F"])
+        mock_exit.assert_called_once_with(0)
+
+    @patch("app.services.setup_service.os._exit")
+    @patch("app.services.setup_service.subprocess.run")
+    def test_update_exit_without_ui_pid_just_exits(self, mock_run, mock_exit):
+        env = {k: v for k, v in os.environ.items() if k != "ODOO_SOA_UI_PID"}
+        with patch.dict(os.environ, env, clear=True):
+            setup_service._stop_ui_and_exit()
+        mock_run.assert_not_called()
+        mock_exit.assert_called_once_with(0)
+
 if __name__ == "__main__":
     unittest.main()
