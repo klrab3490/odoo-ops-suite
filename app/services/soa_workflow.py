@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from datetime import datetime
 from typing import Optional, List
@@ -36,7 +37,9 @@ class SOAWorkflow:
 
         try:
             # 1. Fetch statement data
-            statement = self.statement_srv.get_partner_statement(partner_id)
+            # Blocking XML-RPC / file / PDF work runs in a worker thread so a send or a
+            # batch does not freeze the event loop (and every other request) meanwhile.
+            statement = await asyncio.to_thread(self.statement_srv.get_partner_statement, partner_id)
 
             # 2. Determine recipient email
             recipient = request.recipient_email or statement.partner_email
@@ -53,7 +56,9 @@ class SOAWorkflow:
                 )
 
             # 3. Check if partner is configured to skip SOA
-            if skip_service.is_account_skipped(partner_id=partner_id, name=statement.partner_name):
+            if await asyncio.to_thread(
+                skip_service.is_account_skipped, partner_id=partner_id, name=statement.partner_name
+            ):
                 return SOASendResult(
                     partner_id=partner_id,
                     partner_name=statement.partner_name,
@@ -77,16 +82,17 @@ class SOAWorkflow:
                 # If custom report configured in Odoo, try Odoo report engine first
                 if settings.ODOO_REPORT_XML_ID:
                     try:
-                        pdf_bytes = self.odoo.render_report(
+                        pdf_bytes = await asyncio.to_thread(
+                            self.odoo.render_report,
                             settings.ODOO_REPORT_XML_ID,
-                            [partner_id]
+                            [partner_id],
                         )
                     except Exception as e:
                         logger.warning(f"Could not render Odoo report {settings.ODOO_REPORT_XML_ID}: {e}. Falling back to built-in generator.")
 
                 # Fallback to high-quality built-in ReportLab generator
                 if not pdf_bytes:
-                    pdf_bytes = generate_soa_pdf(statement)
+                    pdf_bytes = await asyncio.to_thread(generate_soa_pdf, statement)
 
             # 5. Handle Dry Run
             if request.dry_run:
@@ -147,7 +153,8 @@ class SOAWorkflow:
             target_partner_ids = request.partner_ids
         else:
             # Search open balance customers
-            candidates = self.statement_srv.get_customers_with_balance(
+            candidates = await asyncio.to_thread(
+                self.statement_srv.get_customers_with_balance,
                 min_due=request.min_due_amount,
                 only_overdue=request.only_overdue,
                 limit=request.limit,
