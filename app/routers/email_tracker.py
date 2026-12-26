@@ -1,5 +1,5 @@
 import logging
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Literal
 from fastapi import APIRouter, HTTPException, Query, Body, Path
 from app.odoo.email_tracker import email_tracker_service, REMINDER_TEMPLATES
 from app.services.skip_service import skip_service
@@ -21,7 +21,8 @@ def audit_outstanding_customers(
     period: Optional[str] = Query(default="this_month", description="Statement audit period: 'this_month', 'today', 'all', or YYYY-MM"),
     date: Optional[str] = Query(default=None, description="Filter by date (YYYY-MM-DD). If provided, overrides period."),
     min_invoice_age_days: int = Query(default=30, description="Minimum age of oldest unpaid invoice in days to be flagged as unsent"),
-    debitor_only: bool = Query(default=True, description="Filter by Debitor field so only customers who have to pay are shown"),
+    partner_type: Literal["debtor", "creditor", "all"] = Query(default="debtor", description="Filter by Partner Type: 'debtor', 'creditor', or 'all'"),
+    debitor_only: Optional[bool] = Query(default=None, description="Deprecated boolean alias; use partner_type instead"),
 ):
     """
     **Primary Verification Endpoint for Obaid Gases LLC:**
@@ -41,6 +42,7 @@ def audit_outstanding_customers(
             target_date=target,
             min_invoice_age_days=min_invoice_age_days,
             debitor_only=debitor_only,
+            partner_type=partner_type,
         )
     except Exception as e:
         logger.error(f"Error auditing outstanding customers: {e}")

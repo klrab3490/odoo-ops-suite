@@ -122,14 +122,19 @@ class EmailTrackerService:
 
     def __init__(self, client: Optional[OdooClient] = None):
         self.odoo = client or odoo_client
-        self._debitor_domain_cache: Dict[tuple, List[Any]] = {}
+        self._partner_type_domain_cache: Dict[tuple, List[Any]] = {}
 
-    def _resolve_debitor_domain(self) -> List[Any]:
-        """Inspect partner.outstanding fields once per DB to find the Debitor filter domain."""
-        cache_key = (getattr(self.odoo, "url", ""), getattr(self.odoo, "db", ""))
-        if cache_key in self._debitor_domain_cache:
-            return list(self._debitor_domain_cache[cache_key])
+    def _resolve_partner_type_domain(self, partner_type: str = "debtor") -> List[Any]:
+        """Inspect partner.outstanding fields once per DB/type to build Debtor/Creditor filter domain."""
+        ptype = (partner_type or "debtor").strip().lower()
+        if ptype == "all":
+            return []
 
+        cache_key = (getattr(self.odoo, "url", ""), getattr(self.odoo, "db", ""), ptype)
+        if cache_key in self._partner_type_domain_cache:
+            return list(self._partner_type_domain_cache[cache_key])
+
+        keywords = ("debtor", "debitor") if ptype == "debtor" else ("creditor",)
         domain: List[Any] = []
         try:
             fields_meta = self.odoo.execute_kw(
@@ -144,22 +149,22 @@ class EmailTrackerService:
                         continue
                     ftype = meta.get("type")
                     label = str(meta.get("string") or "").lower()
-                    if ftype == "boolean" and ("debitor" in fname.lower() or "debitor" in label):
+                    if ftype == "boolean" and any(kw in fname.lower() or kw in label for kw in keywords):
                         domain = [(fname, "=", True)]
                         break
                     if ftype == "selection":
                         for sel in meta.get("selection") or []:
                             if isinstance(sel, (list, tuple)) and len(sel) >= 2:
                                 key, sel_label = sel[0], str(sel[1]).lower()
-                                if "debitor" in str(key).lower() or "debitor" in sel_label:
+                                if any(kw in str(key).lower() or kw in sel_label for kw in keywords):
                                     domain = [(fname, "=", key)]
                                     break
                         if domain:
                             break
         except Exception as exc:
-            logger.debug(f"Could not inspect partner.outstanding Debitor field: {exc}")
+            logger.debug(f"Could not inspect partner.outstanding {ptype} field: {exc}")
 
-        self._debitor_domain_cache[cache_key] = domain
+        self._partner_type_domain_cache[cache_key] = domain
         return list(domain)
 
     def audit_partner_outstanding_emails(
@@ -167,20 +172,20 @@ class EmailTrackerService:
         min_balance: float = 0.01,
         target_date: Optional[str] = None,
         min_invoice_age_days: int = 30,
-        debitor_only: bool = True,
+        debitor_only: Optional[bool] = None,
+        partner_type: str = "debtor",
     ) -> Dict[str, Any]:
         """
         Audits all customers from the 'Outstanding' screen (`partner.outstanding`).
-        - When debitor_only=True, filters by Odoo's Debitor field (when present) so only
-          customers who owe money are included.
+        - partner_type: 'debtor' (default, customers who owe you), 'creditor' (vendors), or 'all'.
         - Determines whether statements were dispatched in the active statement cycle (defaults to current month).
         - For accounts that have not received an SOA, classifies them as 'unsent' only if they have
           invoices older than 30 days (min_invoice_age_days).
         - Accounts whose invoices are all within 30-day terms are classified as 'current' (within terms).
         """
+        effective_type = "all" if debitor_only is False else partner_type
         domain: List[Any] = [("outstanding_amount", ">=", min_balance)]
-        if debitor_only:
-            domain.extend(self._resolve_debitor_domain())
+        domain.extend(self._resolve_partner_type_domain(effective_type))
 
         recs = self.odoo.search_read(
             "partner.outstanding",
