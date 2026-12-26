@@ -27,3 +27,12 @@ build-backend = "hatchling.build"
 
 [tool.uv]
 dev-dependencies = []
+
+[tool.coverage.run]
+source = ["app"]
+
+[tool.coverage.report]
+# CI fails if total backend coverage drops below this (measured at 70% when added).
+fail_under = 68
+skip_empty = true
+show_missing = true
