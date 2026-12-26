@@ -1,0 +1,17 @@
+---
+description: Require explicit user approval before committing or pushing changes to GitHub, and keep app/module versions synced
+alwaysApply: true
+---
+
+# Require Approval Before GitHub Changes
+
+Plan, create, and before committing make sure to ask me.
+
+## Rules
+
+1. **Always ask before committing or pushing**: Never run `git commit`, `git push`, or `git tag` without first presenting the summary of changes and receiving explicit approval from the user.
+2. **Sync all version references on version bumps**: Whenever a version change is made, verify and update:
+   - `pyproject.toml` (`version`)
+   - `frontend/package.json` (`version`)
+   - `app/config.py` / `app/main.py` (reads from `APP_VERSION` env or `pyproject.toml`)
+   - `.github/workflows/windows-docker-release.yml` & `windows/installer.iss` (uses `pyproject.toml` version / `MyAppVersion`)
