@@ -130,25 +130,28 @@ export default function DashboardPage() {
   const [period, setPeriod] = useState<string>("this_month");
   const [partnerType, setPartnerType] = useState<"debtor" | "creditor" | "all">("debtor");
 
-  // Load Audit Data
-  const loadData = useCallback(async () => {
-    setIsLoading(true);
-    try {
-      const data = await fetchAuditData(0.01, undefined, period, 30, partnerType);
-      setAuditData(data);
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      addToast(`Error loading Odoo balances: ${msg}`, "error");
-    } finally {
-      setIsLoading(false);
-    }
-  }, [period, partnerType, addToast]);
+  // Load Audit Data (reads from temporary storage by default; pass forceRefresh=true on explicit Refresh)
+  const loadData = useCallback(
+    async (forceRefresh: boolean = false) => {
+      setIsLoading(true);
+      try {
+        const data = await fetchAuditData(0.01, undefined, period, 30, partnerType, forceRefresh);
+        setAuditData(data);
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        addToast(`Error loading Odoo balances: ${msg}`, "error");
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [period, partnerType, addToast]
+  );
 
   useEffect(() => {
     let ignore = false;
     async function syncData() {
       try {
-        const data = await fetchAuditData(0.01, undefined, period, 30, partnerType);
+        const data = await fetchAuditData(0.01, undefined, period, 30, partnerType, false);
         if (!ignore) {
           setAuditData(data);
         }
@@ -498,7 +501,7 @@ export default function DashboardPage() {
   return (
     <div className="min-h-dvh">
       <Navbar
-        onRefresh={loadData}
+        onRefresh={() => loadData(true)}
         onFlushQueue={handleFlushQueue}
         onRetryFailed={handleRetryFailed}
         onOpenSetup={handleOpenSetup}
@@ -609,6 +612,24 @@ export default function DashboardPage() {
                 : auditData?.period_label ? (
                 <>
                   Statement cycle: <span className="text-slate-700 font-medium">{auditData.period_label}</span>
+                  {auditData.cache_meta?.updated_at && (
+                    <span className="ml-2 text-slate-400">
+                      · {auditData.cache_meta.cached ? "Stored" : "Live"} (
+                      {auditData.cache_meta.source === "scheduled"
+                        ? "8:00 AM sync"
+                        : auditData.cache_meta.source === "startup_catchup"
+                        ? "Startup sync"
+                        : "Manual refresh"}
+                      {" · "}
+                      {new Date(auditData.cache_meta.updated_at).toLocaleString([], {
+                        month: "short",
+                        day: "numeric",
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })}
+                      )
+                    </span>
+                  )}
                 </>
               ) : (
                 "Customer balances and statement delivery, live from Odoo"

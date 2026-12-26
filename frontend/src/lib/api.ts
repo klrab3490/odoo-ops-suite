@@ -33,7 +33,8 @@ export async function fetchAuditData(
   date?: string,
   period: string = "this_month",
   minInvoiceAgeDays: number = 30,
-  partnerType: "debtor" | "creditor" | "all" = "debtor"
+  partnerType: "debtor" | "creditor" | "all" = "debtor",
+  refresh: boolean = false
 ): Promise<AuditResponse> {
   const params = new URLSearchParams();
   if (minBalance) params.append("min_balance", minBalance.toString());
@@ -46,6 +47,9 @@ export async function fetchAuditData(
     params.append("min_invoice_age_days", minInvoiceAgeDays.toString());
   }
   params.append("partner_type", partnerType);
+  if (refresh) {
+    params.append("refresh", "true");
+  }
 
   const url = `${API_BASE}/api/v1/emails/audit-outstanding${params.toString() ? `?${params.toString()}` : ""}`;
   const res = await fetch(url, { cache: "no-store" });
@@ -416,9 +420,11 @@ export async function batchApplyInvoicePricesToPricelist(
 
 export async function createPricelistForPartner(
   partnerId: number,
-  currencyId: number = 128
+  currencyId?: number
 ): Promise<PricelistDetail> {
-  const url = `${API_BASE}/api/v1/pricelists/create-for-partner/${partnerId}?currency_id=${currencyId}`;
+  // Without a currency the backend uses AED as found on the active Odoo database.
+  const query = currencyId ? `?currency_id=${currencyId}` : "";
+  const url = `${API_BASE}/api/v1/pricelists/create-for-partner/${partnerId}${query}`;
   const res = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },

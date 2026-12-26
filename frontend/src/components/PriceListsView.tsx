@@ -123,11 +123,10 @@ export function PriceListsView({ onToast }: PriceListsViewProps) {
   const [customerSearchTerm, setCustomerSearchTerm] = useState("");
   const [isLoadingCustomers, setIsLoadingCustomers] = useState(false);
 
-  // Currencies
-  const [currencyOptions, setCurrencyOptions] = useState<CurrencyOption[]>([
-    { id: 128, name: "AED", symbol: "AED" },
-    { id: 1, name: "USD", symbol: "$" },
-  ]);
+  // Currencies (IDs differ between Odoo databases, so they always come from the active one)
+  const [currencyOptions, setCurrencyOptions] = useState<CurrencyOption[]>([]);
+  const defaultCurrencyId =
+    currencyOptions.find((c) => c.name === "AED")?.id ?? currencyOptions[0]?.id ?? 0;
 
   const [partnerFormData, setPartnerFormData] = useState<{
     partner_id: number | null;
@@ -166,7 +165,7 @@ export function PriceListsView({ onToast }: PriceListsViewProps) {
 
   // New Pricelist Form State
   const [newListName, setNewListName] = useState("");
-  const [newListCurrencyId, setNewListCurrencyId] = useState<number>(128);
+  const [newListCurrencyId, setNewListCurrencyId] = useState<number>(0);
   const [newListPartnerId, setNewListPartnerId] = useState<number | "">("");
   const [newListCustomerSearch, setNewListCustomerSearch] = useState("");
 
@@ -227,10 +226,7 @@ export function PriceListsView({ onToast }: PriceListsViewProps) {
           })),
           fetchProductOptions().catch(() => []),
           fetchLocationsMetadata().catch(() => ({ countries: [], states: [] })),
-          fetchCurrencyOptions().catch(() => [
-            { id: 128, name: "AED", symbol: "AED" },
-            { id: 1, name: "USD", symbol: "$" },
-          ]),
+          fetchCurrencyOptions().catch(() => [] as CurrencyOption[]),
           fetchCustomerOptions().catch(() => []),
         ]);
         if (ignore) return;
@@ -651,17 +647,23 @@ export function PriceListsView({ onToast }: PriceListsViewProps) {
       return;
     }
 
+    const currencyId = newListCurrencyId || defaultCurrencyId;
+    if (!currencyId) {
+      onToast("Currencies could not be loaded from Odoo. Reload and try again.", "error");
+      return;
+    }
+
     setIsCreatingList(true);
     try {
       const created = await createPricelist({
         name: newListName.trim(),
-        currency_id: newListCurrencyId || 128,
+        currency_id: currencyId,
         partner_id: newListPartnerId ? Number(newListPartnerId) : undefined,
       });
       onToast(`Price list "${created.name}" created successfully!`, "success");
       setIsNewListOpen(false);
       setNewListName("");
-      setNewListCurrencyId(128);
+      setNewListCurrencyId(0);
       setNewListPartnerId("");
       setNewListCustomerSearch("");
       await loadPricelists(created.id);
@@ -2110,7 +2112,7 @@ export function PriceListsView({ onToast }: PriceListsViewProps) {
 
           <Field label="Currency" required>
             <select
-              value={newListCurrencyId}
+              value={newListCurrencyId || defaultCurrencyId}
               onChange={(e) => setNewListCurrencyId(Number(e.target.value))}
               className={fieldCls}
             >

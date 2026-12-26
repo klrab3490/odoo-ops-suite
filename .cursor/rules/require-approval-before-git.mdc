@@ -11,7 +11,8 @@ Plan, create, and before committing make sure to ask me.
 
 1. **Dedicated branch per item**: Whenever work begins on a particular item, create a dedicated branch for it and do the work on that branch.
 2. **Ask before committing/pushing & raise PR/MR to `main`**: Always prompt the user for approval before committing or pushing. When the work is complete, push the branch and raise a PR/MR to `main`.
-3. **Tag to release**: When code is pushed/merged to `main`, add a version tag (`v*.*.*`, e.g. `v1.0.5`) to deploy a new release.
+3. **Squash merge only**: Always use squash merge when merging PRs into `main` to keep a clean, linear commit history.
+4. **Tag to release**: When code is pushed/merged to `main`, add a version tag (`v*.*.*`, e.g. `v1.0.5`) to deploy a new release.
 4. **Sync all version references on version bumps**: Whenever a version change is made, update:
    - `pyproject.toml` (`version`)
    - `frontend/package.json` (`version`)

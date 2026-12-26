@@ -2,6 +2,13 @@ import logging
 from typing import Optional, List, Dict, Any, Literal
 from fastapi import APIRouter, HTTPException, Query, Body, Path
 from app.odoo.email_tracker import email_tracker_service, REMINDER_TEMPLATES
+from app.services.cache_service import cache_service
+from app.services.scheduler_service import (
+    build_audit_cache_key,
+    fetch_and_store_audit,
+    invalidate_audit_cache,
+    snapshot_is_fresh,
+)
 from app.services.skip_service import skip_service
 from app.services.recipient_db import recipient_db
 from app.schemas.tracker import (
@@ -15,6 +22,10 @@ logger = logging.getLogger("api.email_tracker")
 router = APIRouter(prefix="/emails", tags=["Outstanding SOA Email Delivery & Audits"])
 
 
+def _invalidate_audit_cache() -> None:
+    invalidate_audit_cache()
+
+
 @router.get("/audit-outstanding", summary="Audit Delivery for All Outstanding Customers")
 def audit_outstanding_customers(
     min_balance: float = Query(default=0.01, description="Minimum outstanding balance filter in AED"),
@@ -23,12 +34,12 @@ def audit_outstanding_customers(
     min_invoice_age_days: int = Query(default=30, description="Minimum age of oldest unpaid invoice in days to be flagged as unsent"),
     partner_type: Literal["debtor", "creditor", "all"] = Query(default="debtor", description="Filter by Partner Type: 'debtor', 'creditor', or 'all'"),
     debitor_only: Optional[bool] = Query(default=None, description="Deprecated boolean alias; use partner_type instead"),
+    refresh: bool = Query(default=False, description="Force live fetch from Odoo and update temporary storage"),
 ):
     """
     **Primary Verification Endpoint for Obaid Gases LLC:**
     Audits customers from the 'Outstanding' screen (`partner.outstanding`).
-    Defaults to the current month's statement delivery cycle.
-    Flags accounts as 'unsent' only if they have invoices older than min_invoice_age_days (30 days).
+    Reads from local temporary storage when available unless `refresh=true` is passed.
     """
     target = (
         date.strip()
@@ -37,13 +48,37 @@ def audit_outstanding_customers(
     )
     try:
         balance_val = float(min_balance) if isinstance(min_balance, (int, float)) else 0.01
-        return email_tracker_service.audit_partner_outstanding_emails(
-            min_balance=balance_val,
-            target_date=target,
-            min_invoice_age_days=min_invoice_age_days,
+        effective_type = "all" if debitor_only is False else partner_type
+        cache_key = build_audit_cache_key(balance_val, target, min_invoice_age_days, effective_type)
+
+        if not refresh:
+            snap = cache_service.get_snapshot(cache_key)
+            if snap is not None and snapshot_is_fresh(snap):
+                return {
+                    **snap["data"],
+                    "cache_meta": {
+                        "cached": True,
+                        "updated_at": snap["updated_at"],
+                        "source": snap["source"],
+                    },
+                }
+
+        saved = fetch_and_store_audit(
+            balance_val,
+            target,
+            min_invoice_age_days,
+            effective_type,
+            source="manual",
             debitor_only=debitor_only,
-            partner_type=partner_type,
         )
+        return {
+            **saved["data"],
+            "cache_meta": {
+                "cached": False,
+                "updated_at": saved["updated_at"],
+                "source": saved["source"],
+            },
+        }
     except Exception as e:
         logger.error(f"Error auditing outstanding customers: {e}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -150,7 +185,7 @@ def send_customized_statement(
     - `cc_emails`: Optional explicit list of 'CC' recipients
     """
     try:
-        return email_tracker_service.send_customized_statement_email(
+        res = email_tracker_service.send_customized_statement_email(
             outstanding_id=req.outstanding_id,
             reminder_level=req.reminder_level,
             custom_subject=req.custom_subject,
@@ -161,6 +196,8 @@ def send_customized_statement(
             force_send=req.force_send,
             bypass_skip=getattr(req, "bypass_skip", False),
         )
+        _invalidate_audit_cache()
+        return res
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
@@ -178,11 +215,13 @@ def update_customer_emails_endpoint(
     (updates both partner.outstanding and the linked res.partner record).
     """
     try:
-        return email_tracker_service.update_customer_emails(
+        res = email_tracker_service.update_customer_emails(
             outstanding_id=outstanding_id,
             to_emails=req.to_emails,
             cc_emails=req.cc_emails,
         )
+        _invalidate_audit_cache()
+        return res
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
     except Exception as e:
@@ -256,7 +295,9 @@ def retry_failed():
     Reset any failed emails in Odoo from 'exception' to 'outgoing' and trigger immediate sending.
     """
     try:
-        return email_tracker_service.retry_failed_emails()
+        res = email_tracker_service.retry_failed_emails()
+        _invalidate_audit_cache()
+        return res
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -267,7 +308,9 @@ def flush_mail_queue():
     Force Odoo to immediately process and dispatch all queued outgoing emails.
     """
     try:
-        return email_tracker_service.flush_outgoing_queue()
+        res = email_tracker_service.flush_outgoing_queue()
+        _invalidate_audit_cache()
+        return res
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -299,6 +342,7 @@ def toggle_skip_soa(req: SkipSOARequest = Body(...)):
                 outstanding_id=req.outstanding_id,
                 reason=req.reason,
             )
+            _invalidate_audit_cache()
             return {
                 "outstanding_id": req.outstanding_id,
                 "skip": True,
@@ -309,6 +353,7 @@ def toggle_skip_soa(req: SkipSOARequest = Body(...)):
             result = skip_service.unskip_account(
                 outstanding_id=req.outstanding_id,
             )
+            _invalidate_audit_cache()
             return {
                 "outstanding_id": req.outstanding_id,
                 "skip": False,

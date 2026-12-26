@@ -46,6 +46,12 @@ export interface AuditSummary {
   total_overdue_amount?: number;
 }
 
+export interface AuditCacheMeta {
+  cached: boolean;
+  updated_at: string;
+  source: "scheduled" | "manual" | "startup_catchup" | string;
+}
+
 export interface AuditResponse {
   check_timestamp?: string;
   target_date?: string;
@@ -60,6 +66,7 @@ export interface AuditResponse {
   not_sent_customers: CustomerAuditItem[];
   current_customers?: CustomerAuditItem[];
   skipped_customers?: CustomerAuditItem[];
+  cache_meta?: AuditCacheMeta;
 }
 
 export interface InvoiceItem {

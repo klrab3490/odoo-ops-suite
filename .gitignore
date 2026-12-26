@@ -6,7 +6,11 @@ __pycache__/
 *.log
 *.db
 *.sqlite3
+app/data/setup_config.json
 .DS_Store
 frontend/node_modules/
 frontend/.next/
 frontend/out/
+# Per-instance local state (see app/services/instance_scope.py)
+app/data/skipped_accounts_*.json
+app/data/*.adopted

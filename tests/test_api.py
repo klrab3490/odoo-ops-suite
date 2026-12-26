@@ -1,3 +1,5 @@
+import os
+import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
 from app.schemas.odoo import StatementData, AgingSummary, InvoiceItem
@@ -5,11 +7,24 @@ from app.services.pdf_generator import generate_soa_pdf
 from app.services.email_service import email_service
 from app.main import app
 from fastapi.testclient import TestClient
+from app.config import settings
+from app.services import setup_service
 
 
 class TestOdooAPI(unittest.TestCase):
     def setUp(self):
         self.client = TestClient(app)
+        # Keep local state (recipients, skip registry, caches, setup) out of the real DATA_DIR.
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.orig_data_dir = settings.DATA_DIR
+        self.orig_setup_path = setup_service.SETUP_FILE_PATH
+        settings.DATA_DIR = self.tmpdir.name
+        setup_service.SETUP_FILE_PATH = os.path.join(self.tmpdir.name, "setup_config.json")
+
+    def tearDown(self):
+        settings.DATA_DIR = self.orig_data_dir
+        setup_service.SETUP_FILE_PATH = self.orig_setup_path
+        self.tmpdir.cleanup()
 
     def test_root_endpoint(self):
         response = self.client.get("/")
@@ -544,6 +559,88 @@ class TestOdooAPI(unittest.TestCase):
             # First proxy call fails with CannotSendRequest, resets proxies, recreates with second_mock and succeeds
             result = client.execute_kw("res.partner", "search_read", [[]])
             self.assertEqual(result, [{"id": 1, "name": "Success"}])
+
+    def test_odoo_client_reconfigure_resets_proxies_in_all_threads(self):
+        import threading
+        from app.odoo.client import OdooClient
+        client = OdooClient(url="http://old.odoo.local", db="a", username="u", api_key="k")
+        seen = {}
+        ready, go, done = threading.Event(), threading.Event(), threading.Event()
+
+        def worker():
+            seen["before"] = client._object_proxy
+            ready.set()
+            go.wait(5)
+            seen["after"] = client._object_proxy
+            done.set()
+
+        t = threading.Thread(target=worker)
+        t.start()
+        ready.wait(5)
+        client.reconfigure(url="http://new.odoo.local", db="b")
+        go.set()
+        done.wait(5)
+        t.join(5)
+        self.assertIsNot(seen["before"], seen["after"])
+        self.assertIn("new.odoo.local", seen["after"]._ServerProxy__host)
+
+    def test_odoo_client_does_not_retry_writes_on_transport_error(self):
+        import http.client
+        from app.odoo.client import OdooClient, OdooClientError
+        client = OdooClient(url="http://mock.odoo.local", db="testdb", username="admin", api_key="test")
+        client._uid = 1
+        first_mock = MagicMock()
+        first_mock.execute_kw.side_effect = http.client.RemoteDisconnected("gone")
+        second_mock = MagicMock()
+        with patch.object(client, "_create_proxy", side_effect=[first_mock, second_mock]):
+            with self.assertRaises(OdooClientError):
+                client.execute_kw("mail.template", "send_mail", [28, 5])
+        second_mock.execute_kw.assert_not_called()
+
+    def test_recipient_and_skip_storage_are_scoped_per_instance(self):
+        from app.services.recipient_db import recipient_db
+        from app.services.skip_service import skip_service
+        orig_url, orig_db = settings.ODOO_URL, settings.ODOO_DB
+        try:
+            settings.ODOO_URL, settings.ODOO_DB = "https://a.odoo.com", "a_db"
+            recipient_db.save_recipients(42, 1, "Customer X", ["x@a.com"], [])
+            skip_service.save_skipped_accounts([{"outstanding_id": 42, "name": "Customer X"}])
+            self.assertIsNotNone(recipient_db.get_recipients(42))
+            self.assertTrue(skip_service.is_account_skipped(outstanding_id=42))
+
+            settings.ODOO_URL, settings.ODOO_DB = "https://b.odoo.com", "b_db"
+            self.assertIsNone(recipient_db.get_recipients(42))
+            self.assertFalse(skip_service.is_account_skipped(outstanding_id=42))
+        finally:
+            settings.ODOO_URL, settings.ODOO_DB = orig_url, orig_db
+
+    def test_send_rejects_template_bound_to_other_model(self):
+        from app.odoo.email_tracker import EmailTrackerService
+        mock_odoo = MagicMock()
+        mock_odoo.search_read.side_effect = [
+            [{"id": 5, "name": "Cust", "partner_id": [101, "Cust"], "email": "a@b.com",
+              "outstanding_amount": 10.0, "overdue_amount": 10.0}],
+            [], [],  # credit_exceeded template: not found by name, ID 28 is not a partner.outstanding template
+            [], [],  # standard template: not found either
+        ]
+        service = EmailTrackerService(client=mock_odoo)
+        with self.assertRaises(ValueError):
+            service.send_customized_statement_email(outstanding_id=5, reminder_level="credit_exceeded")
+        mock_odoo.execute_kw.assert_not_called()
+
+    def test_reconcile_rejects_other_customers_invoice(self):
+        with patch("app.routers.unmapped_payments.odoo_client") as mock_client:
+            def fake(model, domain=None, fields=None, **kwargs):
+                ids = dict((t[0], t[2]) for t in domain if isinstance(t, tuple))["id"]
+                if ids == 501:
+                    return [{"id": 501, "reconciled": False, "partner_id": [10, "X"], "move_id": [1, "P"]}]
+                return [{"id": 601, "reconciled": False, "partner_id": [20, "Y"], "move_id": [2, "I"]}]
+            mock_client.search_read.side_effect = fake
+            resp = self.client.post("/api/v1/payments/reconcile", json={
+                "payment_move_line_id": 501, "invoice_move_line_ids": [601],
+            })
+            self.assertEqual(resp.status_code, 400)
+            mock_client.execute_kw.assert_not_called()
 
     def test_audit_invoice_age_filtering(self):
         from app.odoo.email_tracker import EmailTrackerService
@@ -1088,9 +1185,9 @@ class TestOdooAPI(unittest.TestCase):
                     if "id" in dom_dict:
                         target_id = dom_dict["id"]
                         if target_id == 501 or target_id == [501]:
-                            return [{"id": 501, "credit": 500.0, "amount_residual": 0.0, "reconciled": True, "move_id": [100, "PBNK"]}]
+                            return [{"id": 501, "credit": 500.0, "amount_residual": 0.0, "reconciled": False, "move_id": [100, "PBNK"], "partner_id": [10, "Cust"]}]
                         elif target_id == [601] or target_id == 601:
-                            return [{"id": 601, "debit": 200.0, "amount_residual": 0.0, "reconciled": True, "move_id": [200, "16500"]}]
+                            return [{"id": 601, "debit": 200.0, "amount_residual": 0.0, "reconciled": False, "move_id": [200, "16500"], "partner_id": [10, "Cust"]}]
                 return [{"id": 501, "amount_residual": 0.0, "reconciled": True}]
 
             mock_client.search_read.side_effect = mock_reconcile_search
@@ -1119,6 +1216,15 @@ class TestOdooAPI(unittest.TestCase):
             self.assertIn("Draft entry #8350", del_data["message"])
 
     def test_skipped_accounts_endpoints(self):
+        from app.services.skip_service import skip_service
+        skip_service.save_skipped_accounts([{
+            "outstanding_id": 24,
+            "partner_id": 217,
+            "name": "Chelsea Plaza Hotel",
+            "email": "ar@chelseaplazahoteldubai.com",
+            "reason": "test",
+            "skipped_at": None,
+        }])
         resp = self.client.get("/api/v1/emails/skipped-accounts")
         self.assertEqual(resp.status_code, 200)
         data = resp.json()

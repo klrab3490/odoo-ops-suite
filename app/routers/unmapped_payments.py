@@ -6,6 +6,7 @@ from typing import List, Dict, Any, Optional
 from fastapi import APIRouter, HTTPException, Query, status
 
 from app.odoo.client import odoo_client, OdooClientError
+from app.services.scheduler_service import invalidate_audit_cache
 from app.schemas.unmapped_payments import (
     OpenInvoiceOption,
     UnmappedPaymentItem,
@@ -223,15 +224,52 @@ def reconcile_payment_to_invoices(req: ReconcilePaymentRequest):
             )
 
         # Check invoice lines
+        requested_ids = list(dict.fromkeys(req.invoice_move_line_ids))
         debit_lines = odoo_client.search_read(
             "account.move.line",
-            domain=[("id", "in", req.invoice_move_line_ids)],
-            fields=["id", "name", "debit", "amount_residual", "reconciled", "move_id"]
+            domain=[("id", "in", requested_ids)],
+            fields=["id", "name", "debit", "amount_residual", "reconciled", "move_id", "partner_id"]
         )
         if not debit_lines:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="None of the specified invoice move lines were found.",
+            )
+        missing = sorted(set(requested_ids) - {dl["id"] for dl in debit_lines})
+        if missing:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Invoice move line(s) not found: {missing}.",
+            )
+
+        # Odoo only requires matching accounts, so guard against mapping a payment
+        # to another customer's invoice or to lines that are already settled.
+        payment_line = credit_line[0]
+        if payment_line.get("reconciled"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Payment move line #{req.payment_move_line_id} is already fully reconciled.",
+            )
+        already = [dl["id"] for dl in debit_lines if dl.get("reconciled")]
+        if already:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Invoice move line(s) already fully reconciled: {already}.",
+            )
+        pay_partner = payment_line["partner_id"][0] if payment_line.get("partner_id") else None
+        if not pay_partner:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="The payment line has no customer; assign a partner in Odoo before mapping it.",
+            )
+        foreign = [
+            dl["id"] for dl in debit_lines
+            if (dl["partner_id"][0] if dl.get("partner_id") else None) != pay_partner
+        ]
+        if foreign:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Invoice move line(s) {foreign} belong to a different customer than the payment.",
             )
 
         # Call reconcile on account.move.line
@@ -239,6 +277,7 @@ def reconcile_payment_to_invoices(req: ReconcilePaymentRequest):
         logger.info(f"Reconciling account.move.line IDs: {lines_to_reconcile}")
 
         odoo_client.execute_kw("account.move.line", "reconcile", [lines_to_reconcile])
+        invalidate_audit_cache()
 
         # Re-check remaining residual on the payment credit line
         updated_credit = odoo_client.search_read(
@@ -301,6 +340,7 @@ def delete_or_cancel_draft_entry(move_id: int):
         # 1. Try permanently unlinking first
         try:
             odoo_client.execute_kw("account.move", "unlink", [[move_id]])
+            invalidate_audit_cache()
             logger.info(f"Successfully permanently deleted draft entry #{move_id} ({move.get('name')})")
             return {
                 "success": True,
@@ -311,6 +351,7 @@ def delete_or_cancel_draft_entry(move_id: int):
             # If Odoo raises audit trail restriction, cancel the draft entry via button_cancel
             logger.info(f"Unlink restricted ({unlink_err}), canceling draft entry #{move_id} instead.")
             odoo_client.execute_kw("account.move", "button_cancel", [[move_id]])
+            invalidate_audit_cache()
             logger.info(f"Successfully canceled draft entry #{move_id} ({move.get('name')})")
             return {
                 "success": True,

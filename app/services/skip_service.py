@@ -4,12 +4,11 @@ import os
 from datetime import datetime
 from typing import List, Dict, Any, Optional
 from app.config import settings
+from app.services.instance_scope import adopt_legacy_file, scoped_data_path
 
 logger = logging.getLogger("app.services.skip_service")
 
-# Data file path inside persistent DATA_DIR
-DATA_DIR = settings.DATA_DIR
-DATA_FILE = os.path.join(DATA_DIR, "skipped_accounts.json")
+LEGACY_DATA_FILE_NAME = "skipped_accounts.json"
 
 
 class SkipService:
@@ -19,11 +18,24 @@ class SkipService:
     """
 
     def __init__(self, data_file: Optional[str] = None):
-        self.data_file = data_file or os.path.join(settings.DATA_DIR, "skipped_accounts.json")
-        self._ensure_storage()
+        self._explicit_data_file = data_file
+        if data_file:
+            self._ensure_storage()
+
+    @property
+    def data_file(self) -> str:
+        """
+        One registry per Odoo instance/DB: outstanding and partner IDs repeat across
+        databases, so a shared file would skip unrelated accounts on other instances.
+        """
+        if self._explicit_data_file:
+            return self._explicit_data_file
+        return scoped_data_path(LEGACY_DATA_FILE_NAME)
 
     def _ensure_storage(self) -> None:
         os.makedirs(os.path.dirname(self.data_file), exist_ok=True)
+        if not self._explicit_data_file:
+            adopt_legacy_file(os.path.join(settings.DATA_DIR, LEGACY_DATA_FILE_NAME), self.data_file)
         if not os.path.exists(self.data_file):
             with open(self.data_file, "w", encoding="utf-8") as f:
                 json.dump([], f, indent=2)

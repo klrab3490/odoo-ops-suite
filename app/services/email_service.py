@@ -1,3 +1,4 @@
+import asyncio
 import os
 import logging
 from typing import List, Optional
@@ -149,7 +150,9 @@ class EmailService:
         )
 
         if settings.EMAIL_MODE == "odoo":
-            return self.send_via_odoo(
+            # Blocking XML-RPC: run it off the event loop.
+            return await asyncio.to_thread(
+                self.send_via_odoo,
                 to_email=recipient_email,
                 partner_id=statement.partner_id,
                 subject=subject,
