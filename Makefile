@@ -1,5 +1,5 @@
 # ==============================================================================
-# Makefile - Odoo Outstanding Statement (SOA) & Email Delivery API
+# Makefile - Odoo Ops Suite
 # ==============================================================================
 
 -include .env
@@ -16,7 +16,7 @@ UVICORN ?= .venv/bin/uvicorn
 GIT_USER_NAME := Rahul A B
 GIT_USER_EMAIL := abrahul02@gmail.com
 
-.PHONY: help install venv run dev test check-emails check-failed retry-failed flush-queue clean docker-build docker-up docker-down docker-logs commit git-setup
+.PHONY: help install venv run dev test check-backend check-frontend check-windows ci release check-emails check-failed retry-failed flush-queue clean docker-build docker-up docker-down docker-logs commit git-setup
 
 help: ## Show this help message
 	@echo "Available commands (override port anytime with PORT=xxxx):"
@@ -59,6 +59,27 @@ dev: ## Start development server with live reload (make dev PORT=9000)
 test: ## Run unit test suite
 	@echo "Running unit tests..."
 	@$(PYTHON) -m unittest discover tests
+
+# ------------------------------------------------------------------------------
+# CI / Code Checks (Matches .github/workflows/ci.yml)
+# ------------------------------------------------------------------------------
+
+check-backend: ## Run backend syntax & unit tests
+	@$(PYTHON) -m compileall -q app tests
+	@for f in tests/test_summary.py tests/test_setup.py tests/test_debitor.py; do \
+		if [ -f "$$f" ]; then $(PYTHON) -m unittest "$$f" -v; fi; \
+	done
+
+check-frontend: ## Run frontend TypeScript check & production build
+	@cd frontend && npx tsc --noEmit && npm run build
+
+check-windows: ## Verify Windows launcher, PyInstaller spec & assets
+	@$(PYTHON) -m py_compile windows/launcher.py
+	@$(PYTHON) -c "import ast; ast.parse(open('windows/odoo_soa.spec', encoding='utf-8').read())"
+	@test -f windows/app.ico && test -f windows/installer.iss
+	@echo "Windows packaging checks passed."
+
+ci: check-backend check-frontend check-windows ## Run all CI checks locally
 
 # ------------------------------------------------------------------------------
 # Frontend (Next.js) Commands
@@ -115,7 +136,7 @@ register-quote-request-template: ## Register or update Sales Quote Request email
 
 docker-build: ## Build Docker container using uv
 	@echo "Building Docker image with uv..."
-	@docker build -t odoo-soa-api:latest .
+	@docker build -t odoo-ops-suite:latest .
 
 docker-up: ## Start Docker container (custom port: make docker-up PORT=9000)
 	@echo "Starting container on port $(PORT)..."
@@ -145,6 +166,14 @@ commit: git-setup ## Stage changes and commit (usage: make commit MSG="Your comm
 	@git add .
 	@git commit -m "$(MSG)" --author="$(GIT_USER_NAME) <$(GIT_USER_EMAIL)>"
 	@echo "\033[32mSuccessfully committed as $(GIT_USER_NAME) <$(GIT_USER_EMAIL)>\033[0m"
+
+release: ## Tag & push a release from main (usage: make release VERSION=1.0.5)
+	@if [ -z "$(VERSION)" ]; then \
+		echo "\033[31mError:\033[0m VERSION missing. Use: make release VERSION=1.0.5"; \
+		exit 1; \
+	fi
+	@git tag "v$(VERSION)" && git push origin "v$(VERSION)"
+	@echo "Pushed tag v$(VERSION) to trigger release workflow."
 
 # ------------------------------------------------------------------------------
 # Cleanup
