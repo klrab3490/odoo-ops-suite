@@ -35,6 +35,7 @@ _BASE_DIR = _get_base_dir()
 _DATA_DIR = _get_data_dir()
 _LOG_PATH = os.path.join(_DATA_DIR, "launcher.log")
 os.environ["DATA_DIR"] = _DATA_DIR
+os.environ["IS_WINDOWS_APP"] = "1"
 os.environ.setdefault("PYTHONUNBUFFERED", "1")
 if _BASE_DIR not in sys.path:
     sys.path.insert(0, _BASE_DIR)

@@ -22,6 +22,7 @@ import {
   fetchSetupConfig,
   fetchVersionCheck,
   flushOutgoingMailQueue,
+  installWindowsUpdate,
   retryFailedEmails,
   sendCustomizedStatement,
   updateCustomerEmails,
@@ -111,6 +112,7 @@ export default function DashboardPage() {
   const [loginUsername, setLoginUsername] = useState("");
   const [loginPassword, setLoginPassword] = useState("");
   const [isLoggingIn, setIsLoggingIn] = useState(false);
+  const [isInstallingUpdate, setIsInstallingUpdate] = useState(false);
 
   // Toast Notifications
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -194,6 +196,18 @@ export default function DashboardPage() {
       ignore = true;
     };
   }, []);
+
+  const handleInstallWindowsUpdate = useCallback(async () => {
+    setIsInstallingUpdate(true);
+    try {
+      const res = await installWindowsUpdate();
+      addToast(res.message, res.started ? "success" : "info");
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      addToast(`Auto-update failed: ${msg}`, "error");
+      setIsInstallingUpdate(false);
+    }
+  }, [addToast]);
 
   const handleOpenSetup = useCallback((tab: "odoo" | "users" | "email" | "updates" = "odoo") => {
     setSetupInitialTab(tab);
@@ -508,15 +522,31 @@ export default function DashboardPage() {
               </span>
             </div>
             <div className="flex items-center gap-2 flex-shrink-0">
-              <a
-                href={versionInfo.download_url || versionInfo.release_url || "#"}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-[12.5px] font-semibold transition"
-              >
-                <Download className="w-3.5 h-3.5" />
-                Download new version
-              </a>
+              {versionInfo.is_windows_app && versionInfo.windows_installer_url ? (
+                <button
+                  type="button"
+                  onClick={handleInstallWindowsUpdate}
+                  disabled={isInstallingUpdate}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white text-[12.5px] font-semibold transition"
+                >
+                  {isInstallingUpdate ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Download className="w-3.5 h-3.5" />
+                  )}
+                  {isInstallingUpdate ? "Updating…" : "Update & Restart"}
+                </button>
+              ) : (
+                <a
+                  href={versionInfo.download_url || versionInfo.release_url || "#"}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-[12.5px] font-semibold transition"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Download new version
+                </a>
+              )}
               <button
                 type="button"
                 onClick={() => handleOpenSetup("updates")}

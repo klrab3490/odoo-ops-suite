@@ -7,6 +7,7 @@ import {
   SetupConfigUpdatePayload,
   SetupUserPublic,
   VersionCheckResponse,
+  WindowsUpdateInstallResponse,
 } from "@/types/setup";
 
 const API_BASE = "";
@@ -588,6 +589,13 @@ export async function fetchVersionCheck(refresh: boolean = false): Promise<Versi
   const url = `${API_BASE}/api/v1/setup/version${refresh ? "?refresh=true" : ""}`;
   const res = await fetch(url, { cache: "no-store" });
   return handleResponse<VersionCheckResponse>(res);
+}
+
+export async function installWindowsUpdate(): Promise<WindowsUpdateInstallResponse> {
+  const res = await fetch(`${API_BASE}/api/v1/setup/install-update`, {
+    method: "POST",
+  });
+  return handleResponse<WindowsUpdateInstallResponse>(res);
 }
 
 export async function fetchCompanyLogo(): Promise<{

@@ -172,6 +172,45 @@ class TestSetupAPI(unittest.TestCase):
         self.assertTrue(data["docker_compose_url"].endswith("odoo-docker-compose-v9.9.0.zip"))
         self.assertTrue(data["server_release_url"].endswith("odoo-server-v9.9.0.zip"))
 
+    def test_install_update_requires_windows_app(self):
+        with patch.dict(os.environ, {"IS_WINDOWS_APP": "0"}, clear=False):
+            res = self.client.post("/api/v1/setup/install-update")
+            self.assertEqual(res.status_code, 400)
+            self.assertIn("Windows App", res.json()["detail"])
+
+    @patch("app.services.setup_service.threading.Timer")
+    @patch("app.services.setup_service.subprocess.Popen")
+    @patch("app.services.setup_service.httpx.Client")
+    @patch("app.services.setup_service.check_latest_version")
+    def test_install_update_windows_app_downloads_and_launches(
+        self, mock_check_ver, mock_httpx_client, mock_popen, mock_timer
+    ):
+        from app.schemas.setup import VersionCheckResponse
+
+        mock_check_ver.return_value = VersionCheckResponse(
+            current_version="1.0.3",
+            github_repo="klrab3490/odoo-ops-suite",
+            is_windows_app=True,
+            update_available=True,
+            latest_version="1.0.4",
+            windows_installer_url="https://github.com/klrab3490/odoo-ops-suite/releases/download/v1.0.4/OdooSOA-Setup-v1.0.4.exe",
+        )
+        stream_resp = MagicMock()
+        stream_resp.iter_bytes.return_value = [b"MZfake-exe-bytes"]
+        mock_httpx_client.return_value.__enter__.return_value.stream.return_value.__enter__.return_value = stream_resp
+
+        with patch.dict(os.environ, {"IS_WINDOWS_APP": "1"}, clear=False), patch(
+            "app.services.setup_service.sys.platform", "win32"
+        ):
+            res = self.client.post("/api/v1/setup/install-update")
+
+        self.assertEqual(res.status_code, 200)
+        data = res.json()
+        self.assertTrue(data["started"])
+        self.assertEqual(data["version"], "1.0.4")
+        mock_popen.assert_called_once()
+        mock_timer.return_value.start.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()

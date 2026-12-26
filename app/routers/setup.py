@@ -14,6 +14,7 @@ from app.schemas.setup import (
     SetupUserCreate,
     SetupUserPublic,
     VersionCheckResponse,
+    WindowsUpdateInstallResponse,
 )
 from app.services import setup_service
 
@@ -115,3 +116,14 @@ def verify_setup_login(payload: SetupLoginRequest) -> SetupLoginResponse:
 def check_version(refresh: bool = Query(False, description="Bypass 15-minute cache")):
     """Return current app version and check GitHub Releases for a newer Windows Docker release."""
     return setup_service.check_latest_version(force_refresh=refresh)
+
+
+@router.post("/install-update", response_model=WindowsUpdateInstallResponse, summary="Auto-Download & Install Windows App Update")
+def install_windows_update() -> WindowsUpdateInstallResponse:
+    """Download the latest Windows installer and launch an automatic upgrade (Windows App only)."""
+    try:
+        return setup_service.install_windows_update()
+    except RuntimeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Failed to download/install update: {str(exc)}")

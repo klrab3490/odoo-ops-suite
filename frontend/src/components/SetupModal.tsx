@@ -38,6 +38,7 @@ import {
   upsertSetupUser,
   deleteSetupUser,
   fetchVersionCheck,
+  installWindowsUpdate,
 } from "@/lib/api";
 
 interface SetupModalProps {
@@ -97,6 +98,7 @@ export function SetupModal({
   // Version check
   const [checkedVersion, setCheckedVersion] = useState<VersionCheckResponse | null>(null);
   const [isCheckingVersion, setIsCheckingVersion] = useState(false);
+  const [isInstallingUpdate, setIsInstallingUpdate] = useState(false);
   const activeVersion = checkedVersion ?? versionInfo ?? null;
 
   const applyConfigData = useCallback((data: SetupConfigResponse) => {
@@ -319,6 +321,18 @@ export function SetupModal({
       onToast(`Update check failed: ${msg}`, "error");
     } finally {
       setIsCheckingVersion(false);
+    }
+  };
+
+  const handleInstallWindowsUpdate = async () => {
+    setIsInstallingUpdate(true);
+    try {
+      const res = await installWindowsUpdate();
+      onToast(res.message, res.started ? "success" : "info");
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      onToast(`Auto-update failed: ${msg}`, "error");
+      setIsInstallingUpdate(false);
     }
   };
 
@@ -815,6 +829,21 @@ export function SetupModal({
                         )}
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
+                        {activeVersion.is_windows_app && activeVersion.windows_installer_url && (
+                          <button
+                            type="button"
+                            onClick={handleInstallWindowsUpdate}
+                            disabled={isInstallingUpdate}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white text-[12px] font-semibold transition"
+                          >
+                            {isInstallingUpdate ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <RefreshCw className="w-3.5 h-3.5" />
+                            )}
+                            {isInstallingUpdate ? "Downloading & installing…" : "Update & Restart"}
+                          </button>
+                        )}
                         {activeVersion.windows_installer_url && (
                           <a
                             href={activeVersion.windows_installer_url}

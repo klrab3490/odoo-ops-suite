@@ -81,6 +81,7 @@ export interface VersionCheckResponse {
   current_version: string;
   github_repo: string;
   update_check_enabled?: boolean;
+  is_windows_app?: boolean;
   update_available: boolean;
   latest_version?: string | null;
   release_name?: string | null;
@@ -92,4 +93,11 @@ export interface VersionCheckResponse {
   published_at?: string | null;
   release_notes?: string | null;
   check_error?: string | null;
+}
+
+export interface WindowsUpdateInstallResponse {
+  started: boolean;
+  version?: string | null;
+  installer_path?: string | null;
+  message: string;
 }

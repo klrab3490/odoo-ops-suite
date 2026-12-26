@@ -6,6 +6,10 @@ import logging
 import os
 import re
 import secrets
+import subprocess
+import sys
+import tempfile
+import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -21,6 +25,7 @@ from app.schemas.setup import (
     SetupUserCreate,
     SetupUserPublic,
     VersionCheckResponse,
+    WindowsUpdateInstallResponse,
 )
 
 logger = logging.getLogger("app.setup")
@@ -412,6 +417,7 @@ def check_latest_version(force_refresh: bool = False) -> VersionCheckResponse:
             current_version=current,
             github_repo=repo,
             update_check_enabled=False,
+            is_windows_app=(os.environ.get("IS_WINDOWS_APP") == "1"),
             update_available=False,
         )
 
@@ -431,6 +437,7 @@ def check_latest_version(force_refresh: bool = False) -> VersionCheckResponse:
                 result = VersionCheckResponse(
                     current_version=current,
                     github_repo=repo,
+                    is_windows_app=(os.environ.get("IS_WINDOWS_APP") == "1"),
                     update_available=False,
                     check_error="No GitHub releases published yet.",
                 )
@@ -467,6 +474,7 @@ def check_latest_version(force_refresh: bool = False) -> VersionCheckResponse:
         result = VersionCheckResponse(
             current_version=current,
             github_repo=repo,
+            is_windows_app=(os.environ.get("IS_WINDOWS_APP") == "1"),
             update_available=update_available,
             latest_version=latest_clean or tag_name,
             release_name=data.get("name") or tag_name,
@@ -485,6 +493,51 @@ def check_latest_version(force_refresh: bool = False) -> VersionCheckResponse:
         return VersionCheckResponse(
             current_version=current,
             github_repo=repo,
+            is_windows_app=(os.environ.get("IS_WINDOWS_APP") == "1"),
             update_available=False,
             check_error=str(exc),
         )
+
+
+def install_windows_update() -> WindowsUpdateInstallResponse:
+    """Download the latest Windows .exe installer and launch a silent upgrade."""
+    if os.environ.get("IS_WINDOWS_APP") != "1" or sys.platform != "win32":
+        raise RuntimeError("Automatic installer updates are only supported in the installed Windows App.")
+
+    ver = check_latest_version(force_refresh=True)
+    if not ver.update_available or not ver.windows_installer_url:
+        return WindowsUpdateInstallResponse(
+            started=False,
+            version=ver.latest_version,
+            message="No newer Windows installer update is available.",
+        )
+
+    installer_url = ver.windows_installer_url
+    if not installer_url.startswith("https://"):
+        raise RuntimeError("Invalid installer URL.")
+
+    filename = f"OdooSOA-Setup-v{ver.latest_version or 'latest'}.exe"
+    installer_path = os.path.join(tempfile.gettempdir(), filename)
+
+    with httpx.Client(timeout=120.0, follow_redirects=True) as client:
+        with client.stream("GET", installer_url, headers={"User-Agent": "odoo-ops-suite"}) as resp:
+            resp.raise_for_status()
+            with open(installer_path, "wb") as f:
+                for chunk in resp.iter_bytes(chunk_size=65536):
+                    if chunk:
+                        f.write(chunk)
+
+    # Launch silent Inno Setup upgrade after a short delay so this app can exit cleanly first
+    cmd = f'timeout /t 2 /nobreak >nul && start "" "{installer_path}" /SILENT /CLOSEAPPLICATIONS /RESTARTAPPLICATIONS'
+    creation_flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    subprocess.Popen(["cmd", "/c", cmd], creationflags=creation_flags)
+
+    # Exit shortly after returning the HTTP response so Inno Setup can replace files
+    threading.Timer(0.8, lambda: os._exit(0)).start()
+
+    return WindowsUpdateInstallResponse(
+        started=True,
+        version=ver.latest_version,
+        installer_path=installer_path,
+        message=f"Downloaded v{ver.latest_version}. Updating and restarting Odoo Ops Suite…",
+    )

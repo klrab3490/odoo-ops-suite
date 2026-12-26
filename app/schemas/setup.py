@@ -122,6 +122,7 @@ class VersionCheckResponse(BaseModel):
     current_version: str
     github_repo: str
     update_check_enabled: bool = True
+    is_windows_app: bool = False
     update_available: bool = False
     latest_version: Optional[str] = None
     release_name: Optional[str] = None
@@ -133,3 +134,11 @@ class VersionCheckResponse(BaseModel):
     published_at: Optional[str] = None
     release_notes: Optional[str] = None
     check_error: Optional[str] = None
+
+
+class WindowsUpdateInstallResponse(BaseModel):
+    """Result of triggering an automatic Windows app update."""
+    started: bool
+    version: Optional[str] = None
+    installer_path: Optional[str] = None
+    message: str
