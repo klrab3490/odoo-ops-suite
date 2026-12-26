@@ -21,6 +21,7 @@ def audit_outstanding_customers(
     period: Optional[str] = Query(default="this_month", description="Statement audit period: 'this_month', 'today', 'all', or YYYY-MM"),
     date: Optional[str] = Query(default=None, description="Filter by date (YYYY-MM-DD). If provided, overrides period."),
     min_invoice_age_days: int = Query(default=30, description="Minimum age of oldest unpaid invoice in days to be flagged as unsent"),
+    debitor_only: bool = Query(default=True, description="Filter by Debitor field so only customers who have to pay are shown"),
 ):
     """
     **Primary Verification Endpoint for Obaid Gases LLC:**
@@ -39,6 +40,7 @@ def audit_outstanding_customers(
             min_balance=balance_val,
             target_date=target,
             min_invoice_age_days=min_invoice_age_days,
+            debitor_only=debitor_only,
         )
     except Exception as e:
         logger.error(f"Error auditing outstanding customers: {e}")

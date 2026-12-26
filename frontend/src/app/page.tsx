@@ -128,12 +128,13 @@ export default function DashboardPage() {
 
   // Statement Cycle / Audit Period ('this_month' | 'today' | 'all')
   const [period, setPeriod] = useState<string>("this_month");
+  const [debitorOnly, setDebitorOnly] = useState<boolean>(true);
 
   // Load Audit Data
   const loadData = useCallback(async () => {
     setIsLoading(true);
     try {
-      const data = await fetchAuditData(0.01, undefined, period);
+      const data = await fetchAuditData(0.01, undefined, period, 30, debitorOnly);
       setAuditData(data);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -141,13 +142,13 @@ export default function DashboardPage() {
     } finally {
       setIsLoading(false);
     }
-  }, [period, addToast]);
+  }, [period, debitorOnly, addToast]);
 
   useEffect(() => {
     let ignore = false;
     async function syncData() {
       try {
-        const data = await fetchAuditData(0.01, undefined, period);
+        const data = await fetchAuditData(0.01, undefined, period, 30, debitorOnly);
         if (!ignore) {
           setAuditData(data);
         }
@@ -166,7 +167,7 @@ export default function DashboardPage() {
     return () => {
       ignore = true;
     };
-  }, [period, addToast]);
+  }, [period, debitorOnly, addToast]);
 
   // Load Setup & Check for Updates
   useEffect(() => {
@@ -616,22 +617,39 @@ export default function DashboardPage() {
           </div>
 
           {(activeTab === "dispatcher" || activeTab === "monthly" || activeTab === "audit") && (
-            <div className="flex items-center p-0.5 rounded-lg bg-slate-200/60 self-start sm:self-auto" role="group" aria-label="Statement cycle">
-              {PERIODS.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => setPeriod(p.id)}
-                  aria-pressed={period === p.id}
-                  className={`px-3 py-1.5 rounded-md text-[13px] font-medium transition ${
-                    period === p.id
-                      ? "bg-white text-slate-900 shadow-[0_1px_2px_rgb(15_23_42/0.12)]"
-                      : "text-slate-600 hover:text-slate-900"
-                  }`}
-                >
-                  {p.label}
-                </button>
-              ))}
+            <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+              <button
+                type="button"
+                onClick={() => setDebitorOnly((v) => !v)}
+                aria-pressed={debitorOnly}
+                title="Show only Debitors (customers who owe money)"
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[13px] font-medium ring-1 ring-inset transition ${
+                  debitorOnly
+                    ? "bg-teal-50 text-teal-800 ring-teal-600/25"
+                    : "bg-white text-slate-600 ring-slate-200 hover:text-slate-900"
+                }`}
+              >
+                <span className={`w-1.5 h-1.5 rounded-full ${debitorOnly ? "bg-teal-600" : "bg-slate-400"}`} />
+                Debitors only
+              </button>
+
+              <div className="flex items-center p-0.5 rounded-lg bg-slate-200/60" role="group" aria-label="Statement cycle">
+                {PERIODS.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => setPeriod(p.id)}
+                    aria-pressed={period === p.id}
+                    className={`px-3 py-1.5 rounded-md text-[13px] font-medium transition ${
+                      period === p.id
+                        ? "bg-white text-slate-900 shadow-[0_1px_2px_rgb(15_23_42/0.12)]"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
             </div>
           )}
         </div>
