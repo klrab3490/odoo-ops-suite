@@ -489,8 +489,8 @@ export function EmailPreviewModal({
             <div className="bg-white p-1 rounded-lg border border-slate-100 flex items-center justify-center">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
-                src="/logo.png"
-                alt="Obaid Gases LLC"
+                src="/platform-logo.png"
+                alt="Odoo Ops Suite"
                 className="h-9 w-auto object-contain"
               />
             </div>
