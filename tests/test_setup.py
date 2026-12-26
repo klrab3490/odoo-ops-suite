@@ -136,6 +136,47 @@ class TestSetupAPI(unittest.TestCase):
         self.assertEqual(res.json()["server_version"], "18.0")
         self.assertEqual(res.json()["authenticated_uid"], 2)
 
+    @patch("app.routers.setup.OdooClient")
+    def test_test_odoo_never_sends_saved_key_to_other_url(self, mock_client_cls):
+        self.client.post("/api/v1/setup/instances", json={
+            "name": "Prod", "odoo_url": "https://prod.odoo.com", "odoo_db": "prod_db",
+            "odoo_username": "admin@prod.com", "odoo_api_key": "prod-token",
+            "odoo_ssl_verify": True, "activate": True,
+        })
+        res = self.client.post("/api/v1/setup/test-odoo", json={
+            "odoo_url": "https://attacker.example.com", "odoo_db": "x",
+            "odoo_username": "y", "odoo_ssl_verify": True,
+        })
+        self.assertEqual(res.status_code, 200)
+        self.assertFalse(res.json()["connected"])
+        mock_client_cls.assert_not_called()
+
+        inst = MagicMock()
+        inst.get_server_version.return_value = {"server_version": "18.0"}
+        inst.authenticate.return_value = 2
+        mock_client_cls.return_value = inst
+        res2 = self.client.post("/api/v1/setup/test-odoo", json={
+            "odoo_url": "https://prod.odoo.com/", "odoo_db": "prod_db",
+            "odoo_username": "admin@prod.com", "odoo_ssl_verify": True,
+        })
+        self.assertTrue(res2.json()["connected"])
+        self.assertEqual(mock_client_cls.call_args.kwargs["api_key"], "prod-token")
+
+    def test_activating_instance_without_key_does_not_reuse_previous_key(self):
+        self.client.post("/api/v1/setup/instances", json={
+            "name": "Prod", "odoo_url": "https://prod.odoo.com", "odoo_db": "prod_db",
+            "odoo_username": "admin@prod.com", "odoo_api_key": "prod-token",
+            "odoo_ssl_verify": True, "activate": True,
+        })
+        self.assertEqual(setup_service.settings.ODOO_API_KEY, "prod-token")
+        self.client.post("/api/v1/setup/instances", json={
+            "name": "Other", "odoo_url": "https://other.odoo.com", "odoo_db": "other_db",
+            "odoo_username": "u@other.com", "odoo_ssl_verify": True, "activate": True,
+        })
+        self.assertEqual(setup_service.settings.ODOO_DB, "other_db")
+        self.assertEqual(setup_service.settings.ODOO_API_KEY, "")
+        self.assertEqual(setup_service.odoo_client.password, "")
+
     @patch("app.services.setup_service.httpx.Client")
     def test_version_check_detects_new_release(self, mock_httpx_client):
         mock_resp = MagicMock()
