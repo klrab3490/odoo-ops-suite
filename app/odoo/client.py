@@ -9,6 +9,15 @@ from app.config import settings
 
 logger = logging.getLogger("odoo.client")
 
+# ORM methods that only read data. Only these are retried after a transport error:
+# a dropped connection can happen after Odoo already ran the call, so retrying a
+# write (create, write, send_mail, reconcile...) could apply it twice.
+_RETRYABLE_READ_METHODS = frozenset({
+    "search", "search_read", "read", "search_count", "fields_get",
+    "name_search", "name_get", "read_group", "default_get", "check_access_rights",
+    "_render_qweb_pdf", "render_qweb_pdf",
+})
+
 
 class OdooClientError(Exception):
     """Base exception for Odoo client errors."""
@@ -45,6 +54,8 @@ class OdooClient:
         self._uid: Optional[int] = None
         self._auth_lock = threading.Lock()
         self._local = threading.local()
+        # Bumped by reconfigure(); each thread rebuilds its proxies when its copy is older.
+        self._generation = 0
 
     def reconfigure(
         self,
@@ -67,6 +78,9 @@ class OdooClient:
             if ssl_verify is not None:
                 self.ssl_verify = ssl_verify
             self._uid = None
+            # Proxies are per thread: bumping the generation makes every thread
+            # (not only this one) drop proxies that still point at the old URL.
+            self._generation += 1
             self._reset_proxies()
             logger.info(f"Reconfigured OdooClient for {self.url} (DB: {self.db}, user: {self.username})")
 
@@ -97,13 +111,21 @@ class OdooClient:
     def _init_proxies(self) -> None:
         self._local.common_proxy = self._create_proxy("common")
         self._local.object_proxy = self._create_proxy("object")
+        self._local.generation = self._generation
 
     def _reset_proxies(self) -> None:
         self._local.common_proxy = None
         self._local.object_proxy = None
+        self._local.generation = self._generation
+
+    def _drop_stale_proxies(self) -> None:
+        """Discard this thread's proxies if the client was reconfigured since they were made."""
+        if getattr(self._local, "generation", None) != self._generation:
+            self._reset_proxies()
 
     @property
     def _common_proxy(self) -> xmlrpc.client.ServerProxy:
+        self._drop_stale_proxies()
         proxy = getattr(self._local, "common_proxy", None)
         if proxy is None:
             proxy = self._create_proxy("common")
@@ -116,6 +138,7 @@ class OdooClient:
 
     @property
     def _object_proxy(self) -> xmlrpc.client.ServerProxy:
+        self._drop_stale_proxies()
         proxy = getattr(self._local, "object_proxy", None)
         if proxy is None:
             proxy = self._create_proxy("object")
@@ -224,7 +247,18 @@ class OdooClient:
             logger.error(f"Error executing {model}.{method}: {fault.faultString}")
             raise OdooClientError(f"Odoo RPC error on {model}.{method}: {fault.faultString}")
         except (http.client.HTTPException, ConnectionError, OSError) as conn_err:
-            # Handle broken transport/keepalive disconnect or state error and retry once with a fresh socket
+            # Handle broken transport/keepalive disconnect or state error and retry once with a fresh socket.
+            # Only read methods are retried: the server may already have run a write.
+            if method not in _RETRYABLE_READ_METHODS:
+                self._reset_proxies()
+                logger.error(
+                    f"Transport connection error on {model}.{method}: {conn_err}. Not retrying a non-read call; "
+                    "check Odoo before trying again, as it may already have been applied."
+                )
+                raise OdooClientError(
+                    f"Connection to Odoo was lost during {model}.{method}. It may or may not have been applied: "
+                    f"check Odoo before retrying. ({conn_err})"
+                )
             logger.warning(
                 f"Transport connection error on {model}.{method}: {conn_err}. Reconnecting and retrying..."
             )
