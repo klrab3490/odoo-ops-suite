@@ -167,6 +167,31 @@ class EmailTrackerService:
         self._partner_type_domain_cache[cache_key] = domain
         return list(domain)
 
+    def _search_read_all(
+        self,
+        model: str,
+        domain: List[Any],
+        fields: List[str],
+        order: Optional[str] = None,
+        page_size: int = 500,
+    ) -> List[Dict[str, Any]]:
+        """search_read every matching record, page by page (no silent truncation)."""
+        results: List[Dict[str, Any]] = []
+        offset = 0
+        while True:
+            page = self.odoo.search_read(
+                model,
+                domain=domain,
+                fields=fields,
+                offset=offset,
+                limit=page_size,
+                order=order,
+            ) or []
+            results.extend(page)
+            if len(page) < page_size:
+                return results
+            offset += page_size
+
     def audit_partner_outstanding_emails(
         self,
         min_balance: float = 0.01,
@@ -187,7 +212,9 @@ class EmailTrackerService:
         domain: List[Any] = [("outstanding_amount", ">=", min_balance)]
         domain.extend(self._resolve_partner_type_domain(effective_type))
 
-        recs = self.odoo.search_read(
+        # Read every matching account (paged): a fixed cap would drop the smallest
+        # balances from the audit and still report "all emails sent".
+        recs = self._search_read_all(
             "partner.outstanding",
             domain=domain,
             fields=[
@@ -195,8 +222,7 @@ class EmailTrackerService:
                 "original_amount", "outstanding_amount", "due_amount", "overdue_amount", "outstanding_lines",
                 "followup_email", "followup_schedule",
             ],
-            order="outstanding_amount desc",
-            limit=200,
+            order="outstanding_amount desc, id asc",
         )
 
         total_customers = len(recs)
@@ -226,13 +252,12 @@ class EmailTrackerService:
                 period = clean
 
         # Query messages for all outstanding customers
-        msgs = self.odoo.search_read(
+        msgs = self._search_read_all(
             "mail.message",
             domain=msg_domain,
             fields=["id", "res_id", "subject", "date", "notification_ids"],
-            order="date desc",
-            limit=2000,
-        )
+            order="date desc, id desc",
+        ) if res_ids else []
 
         msgs_by_res: Dict[int, List[Dict[str, Any]]] = {}
         notif_ids: List[int] = []
@@ -241,12 +266,13 @@ class EmailTrackerService:
             notif_ids.extend(m.get("notification_ids") or [])
 
         notifs: Dict[int, Dict[str, Any]] = {}
-        if notif_ids:
+        for i in range(0, len(notif_ids), 1000):
+            chunk = notif_ids[i:i + 1000]
             notif_records = self.odoo.search_read(
                 "mail.notification",
-                domain=[("id", "in", notif_ids)],
+                domain=[("id", "in", chunk)],
                 fields=["id", "notification_status", "failure_reason", "failure_type"],
-                limit=1000,
+                limit=len(chunk),
             )
             for nr in notif_records:
                 notifs[nr["id"]] = nr
@@ -254,7 +280,7 @@ class EmailTrackerService:
         # Also batch fetch any mail.mail exceptions for these partner.outstanding records
         failed_mail_by_res: Dict[int, Dict[str, Any]] = {}
         try:
-            failed_mails = self.odoo.search_read(
+            failed_mails = self._search_read_all(
                 "mail.mail",
                 domain=[
                     ("model", "=", "partner.outstanding"),
@@ -262,9 +288,8 @@ class EmailTrackerService:
                     ("state", "=", "exception"),
                 ],
                 fields=["id", "res_id", "failure_reason", "date"],
-                order="date desc",
-                limit=100,
-            )
+                order="date desc, id desc",
+            ) if recs else []
             for fm in failed_mails:
                 if fm.get("res_id") and fm["res_id"] not in failed_mail_by_res:
                     failed_mail_by_res[fm["res_id"]] = fm
@@ -765,18 +790,8 @@ class EmailTrackerService:
             reminder_level = "pending_payment"
 
         template_cfg = REMINDER_TEMPLATES.get(reminder_level, REMINDER_TEMPLATES["credit_exceeded"])
-        template_id = template_cfg.get("template_id", 25)
+        template_id = self._resolve_template_id(template_cfg)
         subject = custom_subject or template_cfg["subject"]
-
-        # Verify template exists in Odoo, fallback to standard 25 if needed
-        try:
-            tpl_check = self.odoo.search_read("mail.template", [("id", "=", template_id)], ["id"])
-            if not tpl_check:
-                logger.warning(f"Template ID {template_id} not found in Odoo, falling back to template 25.")
-                template_id = 25
-        except Exception as e:
-            logger.warning(f"Error checking template {template_id}: {e}")
-            template_id = 25
 
         # 3. Dispatch using Odoo 18 native mail.template.send_mail
         # In Odoo 18:
@@ -835,12 +850,81 @@ class EmailTrackerService:
             "message": f"Successfully sent customized {reminder_level} statement to {rec['name']} ({recipient_summary}).",
         }
 
+    def _find_outstanding_template(self, cfg: Dict[str, Any]) -> Optional[int]:
+        """
+        Find a partner.outstanding mail.template for this reminder config: by name first
+        (IDs differ between databases and after registration), then by the configured
+        ID, but only if that record really is a partner.outstanding template.
+        """
+        found = self.odoo.search_read(
+            "mail.template",
+            domain=[("name", "=", cfg["name"]), ("model", "=", "partner.outstanding")],
+            fields=["id"],
+            limit=1,
+        )
+        if found:
+            return found[0]["id"]
+        if cfg.get("template_id"):
+            found = self.odoo.search_read(
+                "mail.template",
+                domain=[("id", "=", cfg["template_id"]), ("model", "=", "partner.outstanding")],
+                fields=["id"],
+                limit=1,
+            )
+            if found:
+                return found[0]["id"]
+        return None
+
+    def _resolve_template_id(self, template_cfg: Dict[str, Any]) -> int:
+        """
+        Resolve the mail.template to send with on the active database. Never sends with a
+        template bound to another model: send_mail would render it against an unrelated
+        record that happens to share the outstanding ID.
+        """
+        template_id = self._find_outstanding_template(template_cfg)
+        if template_id:
+            return template_id
+        standard = REMINDER_TEMPLATES["standard"]
+        if template_cfg is not standard:
+            logger.warning(
+                f"Template '{template_cfg['name']}' not found for partner.outstanding; "
+                f"falling back to '{standard['name']}'."
+            )
+            template_id = self._find_outstanding_template(standard)
+            if template_id:
+                return template_id
+        raise ValueError(
+            "No Outstanding Statement mail template for partner.outstanding was found in this Odoo database. "
+            "Register the templates (POST /api/v1/emails/register-odoo-templates) and try again."
+        )
+
+    def _resolve_statement_report_ids(self) -> List[int]:
+        """IDs of the partner.outstanding PDF report(s) to attach (report 627 on the original DB)."""
+        try:
+            reports = self.odoo.search_read(
+                "ir.actions.report",
+                domain=[("id", "=", 627), ("model", "=", "partner.outstanding")],
+                fields=["id"],
+                limit=1,
+            )
+            if not reports:
+                reports = self.odoo.search_read(
+                    "ir.actions.report",
+                    domain=[("model", "=", "partner.outstanding"), ("report_type", "=", "qweb-pdf")],
+                    fields=["id"],
+                    limit=1,
+                )
+            return [r["id"] for r in reports]
+        except Exception as e:
+            logger.warning(f"Could not resolve partner.outstanding statement report: {e}")
+            return []
+
     def register_odoo_mail_templates(self) -> Dict[str, Any]:
         """
         Creates the additional reminder templates permanently inside Odoo's mail.template model
         so they are available in Odoo's dropdown menu as well.
         """
-        report_template_ids = [627]  # Standard Outstanding Statement report
+        report_template_ids = self._resolve_statement_report_ids()  # Outstanding Statement PDF report
         created = []
 
         for level, cfg in REMINDER_TEMPLATES.items():
