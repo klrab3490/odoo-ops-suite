@@ -26,6 +26,8 @@ Source: "..\dist\OdooSOA\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdi
 Source: "app.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [InstallDelete]
+; Replace the Next.js UI cleanly so no files from an older build linger.
+Type: filesandordirs; Name: "{app}\ui"
 Type: files; Name: "{group}\Odoo SOA Dashboard.lnk"
 Type: files; Name: "{autodesktop}\Odoo SOA Dashboard.lnk"
 
@@ -35,3 +37,21 @@ Name: "{autodesktop}\Odoo Ops Suite"; Filename: "{app}\OdooSOA.exe"; IconFilenam
 
 [Run]
 Filename: "{app}\OdooSOA.exe"; Description: "Launch Odoo Ops Suite"; Flags: nowait postinstall skipifsilent
+
+[Code]
+// Stop UI servers (node.exe) still running from this install before files are replaced.
+// An old node.exe left running keeps serving the previous version's UI after an update.
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  ResultCode: Integer;
+  AppDir: String;
+begin
+  AppDir := ExpandConstant('{app}');
+  StringChangeEx(AppDir, '''', '''''', True);
+  Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+    '-NoProfile -ExecutionPolicy Bypass -Command "Get-Process node -ErrorAction SilentlyContinue | ' +
+    'Where-Object { $_.Path -and $_.Path.StartsWith(''' + AppDir + ''', ''OrdinalIgnoreCase'') } | ' +
+    'Stop-Process -Force -ErrorAction SilentlyContinue"',
+    '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Result := '';
+end;

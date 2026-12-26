@@ -543,6 +543,22 @@ def check_latest_version(force_refresh: bool = False) -> VersionCheckResponse:
         )
 
 
+def _stop_ui_and_exit() -> None:
+    ui_pid = os.environ.get("ODOO_SOA_UI_PID")
+    if ui_pid and ui_pid.isdigit():
+        try:
+            subprocess.run(
+                ["taskkill", "/PID", ui_pid, "/T", "/F"],
+                timeout=10,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        except Exception as exc:
+            logger.warning(f"Could not stop the UI server (pid {ui_pid}) before updating: {exc}")
+    os._exit(0)
+
+
 def install_windows_update() -> WindowsUpdateInstallResponse:
     """Download the latest Windows .exe installer and launch a silent upgrade."""
     if os.environ.get("IS_WINDOWS_APP") != "1" or sys.platform != "win32":
@@ -576,8 +592,10 @@ def install_windows_update() -> WindowsUpdateInstallResponse:
     creation_flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
     subprocess.Popen(["cmd", "/c", cmd], creationflags=creation_flags)
 
-    # Exit shortly after returning the HTTP response so Inno Setup can replace files
-    threading.Timer(0.8, lambda: os._exit(0)).start()
+    # Exit shortly after returning the HTTP response so Inno Setup can replace files.
+    # Stop the Next.js UI server first: os._exit skips the launcher's cleanup, and a
+    # leftover node.exe would keep serving the old UI after the update.
+    threading.Timer(0.8, _stop_ui_and_exit).start()
 
     return WindowsUpdateInstallResponse(
         started=True,

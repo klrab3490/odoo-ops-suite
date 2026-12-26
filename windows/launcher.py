@@ -80,6 +80,126 @@ def _wait_for_port(host: str, port: int, timeout: float = 25.0) -> bool:
     return False
 
 
+def _port_in_use(host: str, port: int) -> bool:
+    try:
+        with socket.create_connection((host, port), timeout=0.5):
+            return True
+    except OSError:
+        return False
+
+
+# Kept for the life of the process: closing it (including on os._exit or a crash)
+# makes Windows kill every process assigned to the job.
+_UI_JOB_HANDLE = None
+
+
+def _kill_ui_with_launcher(proc: subprocess.Popen) -> None:
+    """
+    Put the Next.js node process in a Windows Job Object with KILL_ON_JOB_CLOSE, so it
+    can never outlive this launcher. Without it, an abrupt exit (the auto-updater calls
+    os._exit) left the old node.exe running, and the next launch kept serving the old UI.
+    """
+    global _UI_JOB_HANDLE
+    if sys.platform != "win32":
+        return
+    try:
+        from ctypes import wintypes
+
+        class IO_COUNTERS(ctypes.Structure):
+            _fields_ = [(name, ctypes.c_ulonglong) for name in (
+                "ReadOperationCount", "WriteOperationCount", "OtherOperationCount",
+                "ReadTransferCount", "WriteTransferCount", "OtherTransferCount",
+            )]
+
+        class JOBOBJECT_BASIC_LIMIT_INFORMATION(ctypes.Structure):
+            _fields_ = [
+                ("PerProcessUserTimeLimit", ctypes.c_longlong),
+                ("PerJobUserTimeLimit", ctypes.c_longlong),
+                ("LimitFlags", wintypes.DWORD),
+                ("MinimumWorkingSetSize", ctypes.c_size_t),
+                ("MaximumWorkingSetSize", ctypes.c_size_t),
+                ("ActiveProcessLimit", wintypes.DWORD),
+                ("Affinity", ctypes.c_size_t),
+                ("PriorityClass", wintypes.DWORD),
+                ("SchedulingClass", wintypes.DWORD),
+            ]
+
+        class JOBOBJECT_EXTENDED_LIMIT_INFORMATION(ctypes.Structure):
+            _fields_ = [
+                ("BasicLimitInformation", JOBOBJECT_BASIC_LIMIT_INFORMATION),
+                ("IoInfo", IO_COUNTERS),
+                ("ProcessMemoryLimit", ctypes.c_size_t),
+                ("JobMemoryLimit", ctypes.c_size_t),
+                ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                ("PeakJobMemoryUsed", ctypes.c_size_t),
+            ]
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateJobObjectW.restype = wintypes.HANDLE
+        kernel32.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
+        kernel32.SetInformationJobObject.restype = wintypes.BOOL
+        kernel32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+        kernel32.AssignProcessToJobObject.restype = wintypes.BOOL
+        kernel32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+
+        job = kernel32.CreateJobObjectW(None, None)
+        if not job:
+            raise ctypes.WinError(ctypes.get_last_error())
+        info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
+        info.BasicLimitInformation.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        if not kernel32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info)):  # ExtendedLimitInformation
+            raise ctypes.WinError(ctypes.get_last_error())
+        if not kernel32.AssignProcessToJobObject(job, wintypes.HANDLE(int(proc._handle))):
+            raise ctypes.WinError(ctypes.get_last_error())
+        _UI_JOB_HANDLE = job
+    except Exception as exc:
+        _log(f"Warning: could not tie the UI process to the launcher's lifetime: {exc}")
+
+
+def _stop_stale_ui_servers() -> None:
+    """Stop node.exe processes left running from this install (e.g. by an older version)."""
+    if sys.platform != "win32":
+        return
+    base = _BASE_DIR.replace("'", "''")
+    script = (
+        "Get-Process node -ErrorAction SilentlyContinue | "
+        f"Where-Object {{ $_.Path -and $_.Path.StartsWith('{base}', 'OrdinalIgnoreCase') }} | "
+        "Stop-Process -Force -ErrorAction SilentlyContinue"
+    )
+    try:
+        subprocess.run(
+            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script],
+            timeout=15,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except Exception as exc:
+        _log(f"Warning: could not stop stale UI servers: {exc}")
+
+
+def _choose_ui_port(preferred: int) -> int:
+    """
+    The preferred UI port, freed of stale servers from this install if needed. If another
+    program holds it, use the next free port, so the window never opens on a server this
+    launcher did not start (which is how an old UI kept showing after an update).
+    """
+    if not _port_in_use("127.0.0.1", preferred):
+        return preferred
+    _log(f"UI port {preferred} is busy; stopping stale UI servers from this install...")
+    _stop_stale_ui_servers()
+    deadline = time.time() + 5.0
+    while time.time() < deadline:
+        if not _port_in_use("127.0.0.1", preferred):
+            return preferred
+        time.sleep(0.25)
+    for candidate in range(preferred + 1, preferred + 50):
+        if not _port_in_use("127.0.0.1", candidate):
+            _log(f"UI port {preferred} is held by another program; using {candidate} instead.")
+            return candidate
+    raise RuntimeError(f"No free port found for the UI near {preferred}.")
+
+
 def _open_app_window(url: str) -> Optional[subprocess.Popen]:
     local_app_data = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
     edge_profile = os.path.join(local_app_data, "OdooSOA", "edge-profile")
@@ -141,6 +261,7 @@ def main() -> None:
     server_js = os.path.join(ui_dir, "server.js")
     ui_proc = None
     if os.path.exists(server_js):
+        ui_port = _choose_ui_port(ui_port)
         ui_env = os.environ.copy()
         ui_env["PORT"] = str(ui_port)
         ui_env["HOSTNAME"] = "127.0.0.1"
@@ -155,8 +276,16 @@ def main() -> None:
             stderr=subprocess.DEVNULL,
             creationflags=creation_flags,
         )
+        _kill_ui_with_launcher(ui_proc)
+        # Let the auto-updater stop the UI before it exits the app.
+        os.environ["ODOO_SOA_UI_PID"] = str(ui_proc.pid)
         if not _wait_for_port("127.0.0.1", ui_port, timeout=25.0):
             _log(f"Warning: UI server did not respond on 127.0.0.1:{ui_port} within 25s")
+        if ui_proc.poll() is not None:
+            raise RuntimeError(
+                f"The UI server exited during startup (code {ui_proc.returncode}); "
+                f"port {ui_port} may be in use by another program."
+            )
         target_url = f"http://127.0.0.1:{ui_port}"
     else:
         _log(f"Warning: Next.js server.js not found at {server_js}; falling back to API URL.")
