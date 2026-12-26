@@ -1,10 +1,12 @@
 import re
 import time
 import datetime
+import functools
 import logging
 from typing import List, Optional, Any, Dict
 from fastapi import APIRouter, HTTPException, Path, Query, Body
 from app.odoo.client import odoo_client
+from app.services.instance_scope import current_instance_scope
 from app.schemas.pricelist import (
     PricelistSummary,
     PricelistDetailResponse,
@@ -294,8 +296,27 @@ def get_currencies_options():
             order="name asc",
         )
     except Exception as e:
+        # No made-up fallback IDs: currency IDs differ between databases, so a guessed
+        # list could create price lists in the wrong currency.
         logger.error(f"Error fetching currencies: {e}")
-        return [{"id": 128, "name": "AED", "symbol": "AED"}, {"id": 1, "name": "USD", "symbol": "$"}]
+        raise HTTPException(status_code=502, detail=f"Failed to fetch currencies from Odoo: {str(e)}")
+
+
+def _resolve_currency_id(code: str = "AED") -> int:
+    """ID of the currency with this ISO code on the active database (IDs differ per DB)."""
+    recs = odoo_client.search_read(
+        "res.currency",
+        domain=[("name", "=", code), ("active", "in", [True, False])],
+        fields=["id"],
+        limit=1,
+    )
+    if recs:
+        return recs[0]["id"]
+    company = odoo_client.search_read("res.company", domain=[], fields=["currency_id"], limit=1)
+    if company and isinstance(company[0].get("currency_id"), (list, tuple)):
+        logger.warning(f"Currency {code} not found; using the company currency instead.")
+        return company[0]["currency_id"][0]
+    raise HTTPException(status_code=400, detail=f"Currency {code} not found in this Odoo database.")
 
 
 @router.get("/items/all", response_model=List[PricelistItemResponse], summary="Search All Price Rules")
@@ -331,13 +352,36 @@ def search_all_pricelist_items(
         raise HTTPException(status_code=500, detail=f"Failed to query pricelist items: {str(e)}")
 
 
-_COMPANIES_OVERVIEW_CACHE: Dict[str, Any] = {"data": None, "timestamp": 0.0}
+_COMPANIES_OVERVIEW_CACHE: Dict[str, Any] = {"data": None, "timestamp": 0.0, "scope": None}
 _CACHE_TTL_SECONDS = 60.0
+# Bumped on every invalidation so an overview computed before a mutation is not stored after it.
+_COMPANIES_OVERVIEW_GENERATION = 0
 
 
 def invalidate_companies_overview_cache():
-    global _COMPANIES_OVERVIEW_CACHE
-    _COMPANIES_OVERVIEW_CACHE = {"data": None, "timestamp": 0.0}
+    global _COMPANIES_OVERVIEW_CACHE, _COMPANIES_OVERVIEW_GENERATION
+    _COMPANIES_OVERVIEW_GENERATION += 1
+    _COMPANIES_OVERVIEW_CACHE = {"data": None, "timestamp": 0.0, "scope": None}
+
+
+def _invalidates_caches(audit: bool = False):
+    """
+    Clear the companies overview cache after a pricelist/partner mutation finishes
+    (successfully or not, since a failure may follow a partial write). With
+    `audit=True`, also drop stored SOA audit snapshots (e.g. customer email changes).
+    """
+    def decorator(func):
+        @functools.wraps(func)
+        def wrapper(*args, **kwargs):
+            try:
+                return func(*args, **kwargs)
+            finally:
+                invalidate_companies_overview_cache()
+                if audit:
+                    from app.services.scheduler_service import invalidate_audit_cache
+                    invalidate_audit_cache()
+        return wrapper
+    return decorator
 
 
 @router.get("/companies-overview", response_model=CompanyPricingListResponse, summary="Get All Companies with Pricelist & Monthly Delivery Conflict Status")
@@ -350,9 +394,12 @@ def get_companies_overview(
     """
     global _COMPANIES_OVERVIEW_CACHE
     now = time.time()
-    if not refresh and _COMPANIES_OVERVIEW_CACHE["data"] is not None:
-        if now - _COMPANIES_OVERVIEW_CACHE["timestamp"] < _CACHE_TTL_SECONDS:
-            return _COMPANIES_OVERVIEW_CACHE["data"]
+    scope = current_instance_scope()
+    generation = _COMPANIES_OVERVIEW_GENERATION
+    cached = _COMPANIES_OVERVIEW_CACHE
+    if not refresh and cached["data"] is not None and cached.get("scope") == scope:
+        if now - cached["timestamp"] < _CACHE_TTL_SECONDS:
+            return cached["data"]
 
     try:
         # 1. Fetch all customer companies (is_company=True)
@@ -648,7 +695,9 @@ def get_companies_overview(
             companies=company_items,
         )
 
-        _COMPANIES_OVERVIEW_CACHE = {"data": response, "timestamp": now}
+        # Store only if nothing changed while computing: same Odoo instance, no mutation since.
+        if generation == _COMPANIES_OVERVIEW_GENERATION and current_instance_scope() == scope:
+            _COMPANIES_OVERVIEW_CACHE = {"data": response, "timestamp": now, "scope": scope}
         return response
 
     except Exception as e:
@@ -657,13 +706,13 @@ def get_companies_overview(
 
 
 @router.post("/apply-invoice-price", response_model=PricelistItemResponse, summary="Directly Update or Add Pricelist Rule from Invoice")
+@_invalidates_caches()
 def apply_invoice_price(payload: ApplyInvoicePriceRequest):
     """
     Directly update an existing price rule or create a new price rule on the template
     to match the invoiced price.
     """
     try:
-        invalidate_companies_overview_cache()
         target_pricelist_id = payload.pricelist_id
 
         # 1. If rule_id is provided, update existing rule
@@ -707,7 +756,7 @@ def apply_invoice_price(payload: ApplyInvoicePriceRequest):
                     p_name = partner_recs[0]["name"]
                     target_pricelist_id = odoo_client.create(
                         "product.pricelist",
-                        {"name": f"{p_name} (AED)", "currency_id": 128},
+                        {"name": f"{p_name} (AED)", "currency_id": _resolve_currency_id("AED")},
                     )
                     odoo_client.write(
                         "res.partner",
@@ -718,14 +767,22 @@ def apply_invoice_price(payload: ApplyInvoicePriceRequest):
         if not target_pricelist_id:
             raise HTTPException(status_code=400, detail="Missing pricelist_id or partner_id to apply price rule.")
 
-        # Check if a rule for this product already exists on this pricelist
+        # Check if the matching rule for this product already exists on this pricelist.
+        # Match the quantity tier and only undated variant rules, so applying a base price
+        # never overwrites a volume-break or promotional (dated) rule.
+        min_qty = payload.min_quantity or 1.0
         existing_rules = odoo_client.search_read(
             "product.pricelist.item",
             domain=[
                 ("pricelist_id", "=", target_pricelist_id),
+                ("applied_on", "=", "0_product_variant"),
                 ("product_id", "=", payload.product_id),
+                ("min_quantity", "in", [min_qty, 0.0] if min_qty <= 1.0 else [min_qty]),
+                ("date_start", "=", False),
+                ("date_end", "=", False),
             ],
             fields=["id"],
+            order="min_quantity desc, id asc",
             limit=1,
         )
         if existing_rules:
@@ -750,7 +807,7 @@ def apply_invoice_price(payload: ApplyInvoicePriceRequest):
             "product_id": payload.product_id,
             "compute_price": "fixed",
             "fixed_price": payload.new_price,
-            "min_quantity": payload.min_quantity or 1.0,
+            "min_quantity": min_qty,
         }
         if payload.product_tmpl_id:
             vals["product_tmpl_id"] = payload.product_tmpl_id
@@ -791,20 +848,20 @@ def batch_apply_invoice_price(payload: BatchApplyInvoicePriceRequest):
 
 
 @router.post("/create-for-partner/{partner_id}", response_model=PricelistDetailResponse, summary="Create & Assign New Price List for Customer")
+@_invalidates_caches()
 def create_pricelist_for_partner(
     partner_id: int = Path(..., description="Customer ID"),
-    currency_id: int = Query(128, description="Currency ID (default 128 for AED)"),
+    currency_id: Optional[int] = Query(None, description="Currency ID (defaults to AED on the active database)"),
 ):
     """
     1-click creation of a custom price list for a company that does not have one,
     automatically linking the partner's specific_property_product_pricelist.
     """
     try:
-        invalidate_companies_overview_cache()
         partner_recs = odoo_client.search_read(
             "res.partner",
             domain=[("id", "=", partner_id)],
-            fields=PARTNER_FIELDS,
+            fields=PARTNER_FIELDS + ["specific_property_product_pricelist"],
             limit=1,
         )
         if not partner_recs:
@@ -813,17 +870,16 @@ def create_pricelist_for_partner(
         p = partner_recs[0]
         pl_name = f"{p['name']} (AED)"
 
-        # Check if already has one
-        existing = odoo_client.search_read(
+        # Reuse only this partner's own specific price list. Matching by name would link
+        # the customer to another same-named customer's list.
+        spec = p.get("specific_property_product_pricelist")
+        if spec and isinstance(spec, (list, tuple)):
+            return get_pricelist_detail(spec[0])
+
+        pl_id = odoo_client.create(
             "product.pricelist",
-            domain=[("name", "=", pl_name)],
-            fields=["id"],
-            limit=1,
+            {"name": pl_name, "currency_id": currency_id or _resolve_currency_id("AED")},
         )
-        if existing:
-            pl_id = existing[0]["id"]
-        else:
-            pl_id = odoo_client.create("product.pricelist", {"name": pl_name, "currency_id": currency_id})
 
         # Link to partner
         odoo_client.write("res.partner", [partner_id], {"specific_property_product_pricelist": pl_id})
@@ -997,6 +1053,7 @@ def get_pricelist_detail(
 
 
 @router.put("/{pricelist_id}/partner", response_model=PricelistPartnerInfo, summary="Update Customer Address & Email")
+@_invalidates_caches(audit=True)
 def update_pricelist_partner(
     pricelist_id: int = Path(..., description="Odoo product.pricelist ID"),
     payload: PricelistPartnerUpdate = ...,
@@ -1074,6 +1131,7 @@ def update_pricelist_partner(
 
 
 @router.post("/{pricelist_id}/link-partner", response_model=PricelistPartnerInfo, summary="Link Customer to Price List")
+@_invalidates_caches()
 def link_customer_to_pricelist(
     pricelist_id: int = Path(..., description="Odoo product.pricelist ID"),
     partner_id: int = Body(..., embed=True, description="Odoo res.partner ID"),
@@ -1108,6 +1166,7 @@ def link_customer_to_pricelist(
 
 
 @router.post("", response_model=PricelistSummary, summary="Create Price List")
+@_invalidates_caches()
 def create_pricelist(payload: PricelistCreate):
     """Create a new pricelist in Odoo."""
     try:
@@ -1154,6 +1213,7 @@ def create_pricelist(payload: PricelistCreate):
 
 
 @router.put("/{pricelist_id}", response_model=PricelistSummary, summary="Update Price List")
+@_invalidates_caches()
 def update_pricelist(
     pricelist_id: int = Path(..., description="Odoo product.pricelist ID"),
     payload: PricelistUpdate = ...,
@@ -1200,6 +1260,7 @@ def update_pricelist(
 
 
 @router.delete("/{pricelist_id}", summary="Delete Price List")
+@_invalidates_caches()
 def delete_pricelist(
     pricelist_id: int = Path(..., description="Odoo product.pricelist ID"),
 ):
@@ -1265,6 +1326,7 @@ def delete_pricelist(
 
 
 @router.post("/items", response_model=PricelistItemResponse, summary="Add Price Rule to List")
+@_invalidates_caches()
 def create_pricelist_item(payload: PricelistItemCreate):
     """Add a new pricing rule for a product or template to a pricelist."""
     try:
@@ -1306,6 +1368,7 @@ def create_pricelist_item(payload: PricelistItemCreate):
 
 
 @router.put("/items/{item_id}", response_model=PricelistItemResponse, summary="Update Price Rule (Quick Edit)")
+@_invalidates_caches()
 def update_pricelist_item(
     item_id: int = Path(..., description="Odoo product.pricelist.item ID"),
     payload: PricelistItemUpdate = ...,
@@ -1351,6 +1414,7 @@ def update_pricelist_item(
 
 
 @router.delete("/items/{item_id}", summary="Delete Price Rule")
+@_invalidates_caches()
 def delete_pricelist_item(
     item_id: int = Path(..., description="Odoo product.pricelist.item ID"),
 ):

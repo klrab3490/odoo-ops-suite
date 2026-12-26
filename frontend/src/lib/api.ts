@@ -420,9 +420,11 @@ export async function batchApplyInvoicePricesToPricelist(
 
 export async function createPricelistForPartner(
   partnerId: number,
-  currencyId: number = 128
+  currencyId?: number
 ): Promise<PricelistDetail> {
-  const url = `${API_BASE}/api/v1/pricelists/create-for-partner/${partnerId}?currency_id=${currencyId}`;
+  // Without a currency the backend uses AED as found on the active Odoo database.
+  const query = currencyId ? `?currency_id=${currencyId}` : "";
+  const url = `${API_BASE}/api/v1/pricelists/create-for-partner/${partnerId}${query}`;
   const res = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
