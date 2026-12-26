@@ -878,7 +878,7 @@ export function PriceListsView({ onToast }: PriceListsViewProps) {
 
   const currencyLabel = pricelistDetail?.currency_id ? pricelistDetail.currency_id[1] : "AED";
   const panelCls =
-    "bg-white rounded-xl ring-1 ring-slate-200/80 shadow-[0_1px_2px_rgb(15_23_42/0.04)] overflow-hidden flex flex-col h-[720px] lg:h-[calc(100dvh-8rem)] lg:min-h-[620px]";
+    "bg-white rounded-xl ring-1 ring-slate-200/80 shadow-[0_1px_2px_rgb(15_23_42/0.04)] overflow-hidden flex flex-col";
 
   return (
     <div className="space-y-4">
