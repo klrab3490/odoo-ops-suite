@@ -178,6 +178,10 @@ def update_company(
         vals: Dict[str, Any] = {}
         payload_dict = payload.model_dump(exclude_unset=True)
 
+        # Odoo requires a company name: clearing it would fail the whole write.
+        if "name" in payload_dict and not (payload_dict["name"] or "").strip():
+            raise HTTPException(status_code=400, detail="Company name cannot be empty.")
+
         for field, val in payload_dict.items():
             if val is None:
                 vals[field] = False
