@@ -26,6 +26,18 @@ hiddenimports = (
     ]
 )
 
+# Desktop window: pywebview on WebView2, driven through pythonnet (clr / clr_loader).
+# Their .NET assemblies and WebView2Loader.dll are data files, so collect everything.
+for pkg in ("webview", "pythonnet", "clr_loader"):
+    try:
+        d, b, h = collect_all(pkg)
+    except Exception:
+        continue
+    datas += d
+    binaries += b
+    hiddenimports += h
+hiddenimports += ["clr", "webview.platforms.winforms", "webview.platforms.edgechromium"]
+
 for pkg in ("fastapi", "pydantic", "pydantic_settings", "reportlab", "httpx", "aiosmtplib", "starlette", "jinja2", "certifi"):
     d, b, h = collect_all(pkg)
     datas += d

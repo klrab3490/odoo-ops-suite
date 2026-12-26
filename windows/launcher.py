@@ -2,11 +2,13 @@
 Windows Native Desktop Launcher for Odoo Ops Suite.
 Runs FastAPI (uvicorn) + Next.js standalone UI silently in the background
 (no console window), persists user data in %LOCALAPPDATA%\\OdooSOA\\data,
-and opens the dashboard in a single Edge App Mode window.
+and shows the dashboard in its own desktop window (pywebview on the WebView2 engine).
+Falls back to an Edge App Mode window when WebView2 or pywebview is unavailable.
 """
 import ctypes
 import json
 import os
+import secrets
 import shutil
 import socket
 import subprocess
@@ -113,10 +115,14 @@ def _acquire_single_instance() -> bool:
         return True
 
 
-def _write_state(url: str) -> None:
+def _write_state(url: str, control_port: Optional[int] = None, token: Optional[str] = None) -> None:
+    state = {"url": url, "pid": os.getpid()}
+    if control_port and token:
+        state["control_port"] = control_port
+        state["token"] = token
     try:
         with open(_STATE_PATH, "w", encoding="utf-8") as f:
-            json.dump({"url": url, "pid": os.getpid()}, f)
+            json.dump(state, f)
     except Exception as exc:
         _log(f"Warning: could not write launcher state: {exc}")
 
@@ -128,12 +134,13 @@ def _clear_state() -> None:
         pass
 
 
-def _read_state_url() -> Optional[str]:
+def _read_state() -> dict:
     try:
         with open(_STATE_PATH, "r", encoding="utf-8") as f:
-            return json.load(f).get("url")
+            state = json.load(f)
+        return state if isinstance(state, dict) else {}
     except Exception:
-        return None
+        return {}
 
 
 def _wait_for_http_ok(url: str, timeout: float) -> bool:
@@ -320,15 +327,110 @@ def _open_app_window(url: str) -> Optional[subprocess.Popen]:
     return None
 
 
+_WINDOW_TITLE = "Odoo Ops Suite"
+_OPEN_WINDOW_COMMAND = "open-window"
+_WINDOW_SHOWN = threading.Event()  # set once any embedded window has appeared
+
+
+def _load_webview():
+    """
+    The pywebview module when the app can show its own window on WebView2, else None.
+    Without the WebView2 runtime pywebview would fall back to the old Internet Explorer
+    engine, which cannot run the dashboard, so that case uses the Edge window instead.
+    Set ODOO_SOA_WINDOW=edge to force the Edge window.
+    """
+    if sys.platform != "win32" or os.environ.get("ODOO_SOA_WINDOW", "").lower() == "edge":
+        return None
+    try:
+        import webview
+        from webview.platforms import winforms
+    except Exception as exc:
+        _log(f"Embedded window unavailable ({exc}); using an Edge window instead.")
+        return None
+    if getattr(winforms, "renderer", "") != "edgechromium":
+        _log("Microsoft Edge WebView2 Runtime not found; using an Edge window instead.")
+        return None
+    return webview
+
+
+def _webview_storage_dir() -> str:
+    local_app_data = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+    path = os.path.join(local_app_data, "OdooSOA", "webview")
+    os.makedirs(path, exist_ok=True)
+    return path
+
+
+def _create_webview_window(webview, url: str) -> None:
+    window = webview.create_window(
+        _WINDOW_TITLE,
+        url,
+        width=1440,
+        height=920,
+        min_size=(1024, 640),
+        text_select=True,
+        zoomable=True,
+    )
+    if window is not None:
+        window.events.shown += lambda *_: _WINDOW_SHOWN.set()
+
+
+def _start_control_server(on_open_window) -> tuple:
+    """
+    A localhost socket that later launches use to ask this instance for another window.
+    Requests must carry the random token from launcher_state.json, which only this
+    Windows user can read. Returns (port, token).
+    """
+    token = secrets.token_urlsafe(24)
+    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    server.bind(("127.0.0.1", 0))
+    server.listen(5)
+    port = server.getsockname()[1]
+
+    def serve() -> None:
+        while True:
+            try:
+                conn, _ = server.accept()
+            except OSError:
+                return
+            try:
+                with conn:
+                    conn.settimeout(3.0)
+                    data = conn.recv(256).decode("utf-8", "replace").strip()
+                    if data == f"{_OPEN_WINDOW_COMMAND} {token}":
+                        on_open_window()
+                        conn.sendall(b"ok\n")
+                    else:
+                        conn.sendall(b"denied\n")
+            except Exception as exc:
+                _log(f"Warning: control request failed: {exc}")
+
+    threading.Thread(target=serve, daemon=True).start()
+    return port, token
+
+
+def _ask_running_instance_for_window(state: dict) -> bool:
+    port, token = state.get("control_port"), state.get("token")
+    if not port or not token:
+        return False
+    try:
+        with socket.create_connection(("127.0.0.1", int(port)), timeout=3.0) as conn:
+            conn.settimeout(10.0)
+            conn.sendall(f"{_OPEN_WINDOW_COMMAND} {token}\n".encode("utf-8"))
+            return conn.recv(16).startswith(b"ok")
+    except (OSError, ValueError):
+        return False
+
+
 def _open_existing_instance() -> None:
     """Another launcher is already running: open a window on it instead of starting a second copy."""
     deadline = time.time() + 45.0
-    url = None
     while time.time() < deadline:
-        url = _read_state_url()
+        state = _read_state()
+        url = state.get("url")
         if url and _wait_for_http_ok(url, timeout=2.0):
             _log(f"Odoo Ops Suite is already running; opening a window at {url}")
-            _open_app_window(url)
+            if not _ask_running_instance_for_window(state):
+                _open_app_window(url)
             return
         time.sleep(0.5)
     _show_error_box(
@@ -336,6 +438,64 @@ def _open_existing_instance() -> None:
         "Close it from Task Manager (OdooSOA) and start it again.\n\n"
         f"Log: {_LOG_PATH}"
     )
+
+
+def _run_webview_windows(webview, target_url: str, ui_proc: Optional[subprocess.Popen]) -> None:
+    """Show the app in its own window(s); returns once the last window is closed."""
+    control_port, token = _start_control_server(lambda: _create_webview_window(webview, target_url))
+    _write_state(target_url, control_port, token)
+    _create_webview_window(webview, target_url)
+
+    def watch_ui_server() -> None:
+        # If the UI server dies, close the windows instead of leaving them on an error page.
+        while ui_proc is not None and ui_proc.poll() is None:
+            time.sleep(1.0)
+        if ui_proc is not None:
+            _log(f"UI process exited with code {ui_proc.returncode}; closing windows.")
+            for window in list(webview.windows):
+                try:
+                    window.destroy()
+                except Exception:
+                    pass
+
+    webview.settings["ALLOW_DOWNLOADS"] = True  # CSV exports
+    webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = True  # release / help links
+    _log(f"Odoo Ops Suite running at {target_url} (embedded window)")
+    webview.start(
+        watch_ui_server,
+        gui="edgechromium",
+        private_mode=False,  # keep the dashboard sign-in between launches
+        storage_path=_webview_storage_dir(),
+    )
+    _log("All app windows closed; shutting down background servers.")
+
+
+def _run_edge_windows(target_url: str, ui_proc: Optional[subprocess.Popen]) -> None:
+    """Fallback: Edge --app windows; returns once no Edge process uses the app's profile."""
+    _write_state(target_url)
+    app_win_proc = _open_app_window(target_url)
+    _log(f"Odoo Ops Suite running at {target_url} (Edge window)")
+
+    # One server, many windows: later launches open extra windows on these servers
+    # (see _open_existing_instance), so the app is only closed once no Edge process holds
+    # its profile. The msedge.exe we start can also exit at once when Edge is already
+    # running for the profile (it hands the window over); treating that as "closed" used
+    # to stop the servers under the new window, which then showed "Not Found".
+    started_at = time.time()
+    closed_checks = 0
+    while True:
+        time.sleep(1.0)
+        if app_win_proc is not None and app_win_proc.poll() is not None:
+            if time.time() - started_at > 15.0 and not _edge_profile_in_use():
+                closed_checks += 1
+            else:
+                closed_checks = 0
+            if closed_checks >= 3:
+                _log("All app windows closed; shutting down background servers.")
+                return
+        if ui_proc is not None and ui_proc.poll() is not None:
+            _log(f"UI process exited with code {ui_proc.returncode}")
+            return
 
 
 def main() -> None:
@@ -406,31 +566,18 @@ def main() -> None:
         _log(f"Warning: Next.js server.js not found at {server_js}; falling back to API URL.")
         target_url = f"http://127.0.0.1:{api_port}"
 
-    _write_state(target_url)
-    app_win_proc = _open_app_window(target_url)
-    _log(f"Odoo Ops Suite running at {target_url}")
-
-    # One server, many windows: later launches open extra windows on these servers
-    # (see _open_existing_instance), so the app is only closed once no Edge process holds
-    # its profile. The msedge.exe we start can also exit at once when Edge is already
-    # running for the profile (it hands the window over); treating that as "closed" used
-    # to stop the servers under the new window, which then showed "Not Found".
-    started_at = time.time()
-    closed_checks = 0
+    webview = _load_webview()
     try:
-        while True:
-            time.sleep(1.0)
-            if app_win_proc is not None and app_win_proc.poll() is not None:
-                if time.time() - started_at > 15.0 and not _edge_profile_in_use():
-                    closed_checks += 1
-                else:
-                    closed_checks = 0
-                if closed_checks >= 3:
-                    _log("All app windows closed; shutting down background servers.")
-                    break
-            if ui_proc is not None and ui_proc.poll() is not None:
-                _log(f"UI process exited with code {ui_proc.returncode}")
-                break
+        if webview is not None:
+            try:
+                _run_webview_windows(webview, target_url, ui_proc)
+            except Exception:
+                if _WINDOW_SHOWN.is_set():
+                    raise
+                _log(f"Embedded window failed to start; using an Edge window instead:\n{traceback.format_exc()}")
+                webview = None
+        if webview is None:
+            _run_edge_windows(target_url, ui_proc)
     except KeyboardInterrupt:
         pass
     finally:
