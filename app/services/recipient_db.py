@@ -5,12 +5,11 @@ import sqlite3
 from datetime import datetime
 from typing import Dict, List, Optional, Any
 from app.config import settings
+from app.services.instance_scope import adopt_legacy_file, scoped_data_path
 
 logger = logging.getLogger("app.services.recipient_db")
 
-# Store database in persistent DATA_DIR
-DATA_DIR = settings.DATA_DIR
-DB_FILE = os.path.join(DATA_DIR, "customer_recipients.db")
+LEGACY_DB_NAME = "customer_recipients.db"
 
 
 class CustomerRecipientDB:
@@ -20,12 +19,25 @@ class CustomerRecipientDB:
     """
 
     def __init__(self, db_path: Optional[str] = None):
-        self.db_path = db_path or os.path.join(settings.DATA_DIR, "customer_recipients.db")
-        self._ensure_storage()
+        self._explicit_db_path = db_path
+        if db_path:
+            self._ensure_storage()
+
+    @property
+    def db_path(self) -> str:
+        """
+        One database per Odoo instance/DB: outstanding IDs repeat across databases, so a
+        shared file would route one customer's statement to another customer's addresses.
+        """
+        if self._explicit_db_path:
+            return self._explicit_db_path
+        return scoped_data_path(LEGACY_DB_NAME)
 
     def _ensure_storage(self) -> None:
         """Create database directory and initialize tables if they don't exist."""
         os.makedirs(os.path.dirname(self.db_path), exist_ok=True)
+        if not self._explicit_db_path:
+            adopt_legacy_file(os.path.join(settings.DATA_DIR, LEGACY_DB_NAME), self.db_path)
         with sqlite3.connect(self.db_path) as conn:
             cursor = conn.cursor()
             # Itemized table: one row per recipient email
