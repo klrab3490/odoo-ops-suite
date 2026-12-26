@@ -11,15 +11,16 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 Backend (Python, venv at `.venv`, dependencies from `requirements.txt`, installed with `uv` if it's available):
 
 ```bash
-make install                 # create .venv and install requirements
+make install                 # create .venv and install requirements.txt + requirements-dev.txt
 make dev                     # uvicorn --reload on PORT (Makefile default 9000; app/config.py default 8000)
 make test                    # .venv/bin/python3 -m unittest discover tests
+make check-backend           # compile check + all tests under coverage + coverage gate (same as CI)
 .venv/bin/python3 -m unittest tests.test_setup -v                                  # one test file
 .venv/bin/python3 -m unittest tests.test_setup.TestSetupAPI.test_get_and_update_setup_config   # one test
 python -m compileall -q app tests                                                  # CI syntax check
 ```
 
-Run the tests from the repo root so `app` can be imported. pytest isn't installed, so use unittest. CI runs only `tests/test_summary.py`, `tests/test_setup.py` and `tests/test_debitor.py`. Add a new test file to `.github/workflows/ci.yml` if CI should run it.
+Run the tests from the repo root so `app` can be imported. pytest isn't installed, so use unittest. CI (`Backend Syntax & Unit Tests`) runs every `tests/test_*.py` under coverage.py and fails if total coverage of `app/` drops below `fail_under` in `pyproject.toml` (68%). Raise that number as coverage improves, never lower it to get a change through. coverage.py lives in `requirements-dev.txt`, not `requirements.txt`, so it isn't bundled into Docker or the Windows app.
 
 Frontend (`frontend/`, Next.js 16 with webpack, React 19, Tailwind 4):
 
@@ -66,7 +67,7 @@ Only commit or push after the user approves. Stay on the current work branch unl
 1. **Check before committing.** Run whichever apply to the files you changed:
    ```bash
    .venv/bin/python3 -m compileall -q app tests
-   .venv/bin/python3 -m unittest discover tests
+   make check-backend          # all tests + coverage gate, same as CI
    cd frontend && npx tsc --noEmit && npm run lint
    ```
    Don't commit with new failures. Say which failures were there before your change.
@@ -76,3 +77,4 @@ Only commit or push after the user approves. Stay on the current work branch unl
 5. **Use Conventional Commit messages** with a scope, matching the history: `feat(cache): ...`, `fix(security): ...`, `fix(odoo): ...`, `test: ...`, `docs: ...`, `chore: ...`, `ci: ...`. Write the subject in the imperative, keep it under about 72 characters, and add a body explaining why when it isn't obvious. End each message with the co-author trailer the session asks for.
 6. **Push the branch:** `git push -u origin <branch>` the first time, then `git push`. Never force-push a shared branch without asking.
 7. **Open a PR to `main`** when the work is finished (`gh pr create --base main`). PRs are squash-merged, so the PR title becomes the commit on `main`: give it the same Conventional Commit style.
+8. **`main` is protected:** changes only land through a PR. The PR needs these CI checks to pass: `Detect Changed Folders`, `Backend Syntax & Unit Tests` (including the coverage gate), `Frontend TypeScript & Build` and `Windows Packaging & Spec Checks`. Path-filtered jobs that are skipped count as passing. History must stay linear (squash merges only), every review conversation must be resolved, and force-pushes and deleting `main` are blocked, for admins too.
