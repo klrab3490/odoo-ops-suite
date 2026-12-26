@@ -6,6 +6,7 @@ ROOT_DIR = os.path.abspath(os.path.join(SPECPATH, ".."))
 
 datas = [
     (os.path.join(ROOT_DIR, "app", "templates"), os.path.join("app", "templates")),
+    (os.path.join(ROOT_DIR, "pyproject.toml"), "."),
 ]
 binaries = []
 hiddenimports = (
@@ -55,7 +56,7 @@ exe = EXE(
     bootloader_ignore_signals=False,
     strip=False,
     upx=True,
-    console=True,
+    console=False,
     icon="app.ico",
 )
 coll = COLLECT(

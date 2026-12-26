@@ -23,10 +23,15 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "..\dist\OdooSOA\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "app.ico"; DestDir: "{app}"; Flags: ignoreversion
+
+[InstallDelete]
+Type: files; Name: "{group}\Odoo SOA Dashboard.lnk"
+Type: files; Name: "{autodesktop}\Odoo SOA Dashboard.lnk"
 
 [Icons]
-Name: "{group}\Odoo Ops Suite"; Filename: "{app}\OdooSOA.exe"; IconFilename: "{app}\OdooSOA.exe"
-Name: "{autodesktop}\Odoo Ops Suite"; Filename: "{app}\OdooSOA.exe"; IconFilename: "{app}\OdooSOA.exe"; Tasks: desktopicon
+Name: "{group}\Odoo Ops Suite"; Filename: "{app}\OdooSOA.exe"; IconFilename: "{app}\app.ico"
+Name: "{autodesktop}\Odoo Ops Suite"; Filename: "{app}\OdooSOA.exe"; IconFilename: "{app}\app.ico"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\OdooSOA.exe"; Description: "Launch Odoo Ops Suite"; Flags: nowait postinstall skipifsilent
