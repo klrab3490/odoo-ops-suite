@@ -16,7 +16,7 @@ def _read_pyproject_version() -> str:
                     return m.group(1)
         except Exception:
             pass
-    return "1.0.4"
+    return "1.0.5"
 
 
 class Settings(BaseSettings):
