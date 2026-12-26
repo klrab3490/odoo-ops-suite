@@ -1,0 +1,2 @@
+# Development / CI-only tools (not bundled into Docker images or the Windows app).
+coverage==7.10.7

@@ -16,11 +16,11 @@ UVICORN ?= .venv/bin/uvicorn
 GIT_USER_NAME := Rahul A B
 GIT_USER_EMAIL := abrahul02@gmail.com
 
-.PHONY: help install venv run dev test check-backend check-frontend check-windows ci release check-emails check-failed retry-failed flush-queue clean docker-build docker-up docker-down docker-logs commit git-setup
+.PHONY: help install venv run dev test check-backend coverage check-frontend check-windows ci lint-backend lint-frontend lint format-backend format-frontend format release check-emails check-failed retry-failed flush-queue clean docker-build docker-up docker-down docker-logs commit git-setup
 
 help: ## Show this help message
 	@echo "Available commands (override port anytime with PORT=xxxx):"
-	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2}'
+	@grep -hE '^[a-zA-Z_-]+:.*?## .*$$' $(firstword $(MAKEFILE_LIST)) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2}'
 
 # ------------------------------------------------------------------------------
 # Environment & Dependencies (Managed by UV)
@@ -39,9 +39,9 @@ venv: ## Create virtual environment if it does not exist
 install: venv ## Install project dependencies using uv
 	@echo "Installing dependencies with uv..."
 	@if command -v uv >/dev/null 2>&1; then \
-		uv pip install -r requirements.txt; \
+		uv pip install -r requirements.txt -r requirements-dev.txt; \
 	else \
-		$(PIP) install -r requirements.txt; \
+		$(PIP) install -r requirements.txt -r requirements-dev.txt; \
 	fi
 
 # ------------------------------------------------------------------------------
@@ -64,11 +64,14 @@ test: ## Run unit test suite
 # CI / Code Checks (Matches .github/workflows/ci.yml)
 # ------------------------------------------------------------------------------
 
-check-backend: ## Run backend syntax & unit tests
+check-backend: ## Run backend syntax check, all unit tests and the coverage gate (same as CI)
 	@$(PYTHON) -m compileall -q app tests
-	@for f in tests/test_summary.py tests/test_setup.py tests/test_debitor.py; do \
-		if [ -f "$$f" ]; then $(PYTHON) -m unittest "$$f" -v; fi; \
-	done
+	@$(PYTHON) -m coverage run -m unittest discover tests -v
+	@$(PYTHON) -m coverage report
+
+coverage: ## Run all unit tests and show the coverage report
+	@$(PYTHON) -m coverage run -m unittest discover tests
+	@$(PYTHON) -m coverage report
 
 check-frontend: ## Run frontend TypeScript check & production build
 	@cd frontend && npx tsc --noEmit && npm run build
@@ -80,6 +83,40 @@ check-windows: ## Verify Windows launcher, PyInstaller spec & assets
 	@echo "Windows packaging checks passed."
 
 ci: check-backend check-frontend check-windows ## Run all CI checks locally
+
+# ------------------------------------------------------------------------------
+# Linting & Formatting
+# ------------------------------------------------------------------------------
+
+lint-backend: ## Lint Python backend (uses ruff if installed, else compileall)
+	@if command -v ruff >/dev/null 2>&1; then \
+		ruff check app windows tests; \
+	elif [ -x ".venv/bin/ruff" ]; then \
+		.venv/bin/ruff check app windows tests; \
+	else \
+		echo "ruff not found (install with: uv pip install ruff); running syntax check..."; \
+		$(PYTHON) -m compileall -q app windows tests; \
+	fi
+
+lint-frontend: ## Run ESLint on Next.js frontend
+	@cd frontend && npm run lint
+
+lint: lint-backend lint-frontend ## Run all backend & frontend linters
+
+format-backend: ## Format Python backend using ruff
+	@if command -v ruff >/dev/null 2>&1; then \
+		ruff format app windows tests; \
+	elif [ -x ".venv/bin/ruff" ]; then \
+		.venv/bin/ruff format app windows tests; \
+	else \
+		echo "ruff not found. Install with: uv pip install ruff"; \
+		exit 1; \
+	fi
+
+format-frontend: ## Auto-fix formatting/lint issues in frontend
+	@cd frontend && npx eslint --fix src/
+
+format: format-backend format-frontend ## Format backend & frontend code
 
 # ------------------------------------------------------------------------------
 # Frontend (Next.js) Commands
