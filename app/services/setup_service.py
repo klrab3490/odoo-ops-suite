@@ -404,12 +404,21 @@ def verify_user_login(username: str, password: str) -> Optional[SetupUserPublic]
 
 
 def check_latest_version(force_refresh: bool = False) -> VersionCheckResponse:
+    repo = settings.GITHUB_REPO.strip()
+    current = settings.APP_VERSION.strip()
+
+    if settings.DISABLE_UPDATE_CHECK:
+        return VersionCheckResponse(
+            current_version=current,
+            github_repo=repo,
+            update_check_enabled=False,
+            update_available=False,
+        )
+
     now = time.time()
     if not force_refresh and _VERSION_CACHE["data"] is not None and (now - _VERSION_CACHE["timestamp"]) < _VERSION_CACHE_TTL:
         return _VERSION_CACHE["data"]
 
-    repo = settings.GITHUB_REPO.strip()
-    current = settings.APP_VERSION.strip()
     url = f"https://api.github.com/repos/{repo}/releases/latest"
 
     try:

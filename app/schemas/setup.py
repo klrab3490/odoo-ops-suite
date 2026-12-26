@@ -121,6 +121,7 @@ class VersionCheckResponse(BaseModel):
     """Current app version and latest GitHub release info."""
     current_version: str
     github_repo: str
+    update_check_enabled: bool = True
     update_available: bool = False
     latest_version: Optional[str] = None
     release_name: Optional[str] = None

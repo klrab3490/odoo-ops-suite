@@ -12,6 +12,7 @@ services:
     environment:
       - PYTHONUNBUFFERED=1
       - PORT=${PORT:-9000}
+      - DISABLE_UPDATE_CHECK=${DISABLE_UPDATE_CHECK:-true}
     volumes:
       - ./app:/app/app
     healthcheck:

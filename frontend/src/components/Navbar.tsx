@@ -219,7 +219,7 @@ export function Navbar({
             <span className="hidden md:inline">{isFlushing ? "Flushing…" : "Flush queue"}</span>
           </button>
 
-          {versionInfo?.update_available && (
+          {versionInfo?.update_check_enabled !== false && versionInfo?.update_available && (
             <button
               type="button"
               onClick={() => onOpenSetup("updates")}

@@ -80,6 +80,7 @@ export interface OdooTestResponse {
 export interface VersionCheckResponse {
   current_version: string;
   github_repo: string;
+  update_check_enabled?: boolean;
   update_available: boolean;
   latest_version?: string | null;
   release_name?: string | null;

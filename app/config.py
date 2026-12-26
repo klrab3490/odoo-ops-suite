@@ -8,6 +8,7 @@ class Settings(BaseSettings):
     APP_NAME: str = "Odoo Ops Suite"
     APP_VERSION: str = os.environ.get("APP_VERSION", "1.0.2")
     GITHUB_REPO: str = os.environ.get("GITHUB_REPO", "klrab3490/odoo-ops-suite")
+    DISABLE_UPDATE_CHECK: bool = False
     DATA_DIR: str = os.environ.get(
         "DATA_DIR",
         os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"),

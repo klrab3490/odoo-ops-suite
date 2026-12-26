@@ -498,7 +498,7 @@ export default function DashboardPage() {
       />
 
       <main className="mx-auto max-w-[1600px] px-4 sm:px-6 lg:px-8 pt-7 pb-32 space-y-6">
-        {versionInfo?.update_available && !updateBannerDismissed && (
+        {versionInfo?.update_check_enabled !== false && versionInfo?.update_available && !updateBannerDismissed && (
           <div className="rounded-xl bg-teal-50/90 ring-1 ring-inset ring-teal-600/20 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 text-[13px] text-teal-950">
               <Download className="w-4 h-4 text-teal-700 flex-shrink-0" />
