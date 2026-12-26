@@ -13,9 +13,9 @@ Plan, create, and before committing make sure to ask me.
 2. **Ask before committing/pushing & raise PR/MR to `main`**: Always prompt the user for approval before committing or pushing. When the work is complete, push the branch and raise a PR/MR to `main`.
 3. **Squash merge only**: Always use squash merge when merging PRs into `main` to keep a clean, linear commit history.
 4. **Tag to release**: When code is pushed/merged to `main`, add a version tag (`v*.*.*`, e.g. `v1.0.5`) to deploy a new release.
-4. **Sync all version references on version bumps**: Whenever a version change is made, update:
+5. **Sync all version references on version bumps**: Whenever a version change is made, update:
    - `pyproject.toml` (`version`)
    - `frontend/package.json` (`version`)
    - `app/config.py` (`_read_pyproject_version()` fallback)
-   - `app/main.py` (uses `settings.APP_VERSION`)
-   - `.github/workflows/windows-docker-release.yml` & `windows/installer.iss`
+
+   No edit is needed in `app/main.py` (it reads `settings.APP_VERSION`), `.github/workflows/windows-docker-release.yml` or `windows/installer.iss`: the release workflow takes the version from the tag (or `pyproject.toml`) and passes it to the installer as `MyAppVersion`.
