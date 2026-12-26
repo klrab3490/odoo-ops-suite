@@ -1,12 +1,28 @@
 import os
+import re
 from typing import Optional, Literal
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def _read_pyproject_version() -> str:
+    """Read version from pyproject.toml as the single source of truth."""
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    pyproject_path = os.path.join(root, "pyproject.toml")
+    if os.path.exists(pyproject_path):
+        try:
+            with open(pyproject_path, "r", encoding="utf-8") as f:
+                m = re.search(r'^version\s*=\s*"([^"]+)"', f.read(), re.MULTILINE)
+                if m:
+                    return m.group(1)
+        except Exception:
+            pass
+    return "1.0.3"
 
 
 class Settings(BaseSettings):
     # App Settings
     APP_NAME: str = "Odoo Ops Suite"
-    APP_VERSION: str = os.environ.get("APP_VERSION", "1.0.2")
+    APP_VERSION: str = os.environ.get("APP_VERSION") or _read_pyproject_version()
     GITHUB_REPO: str = os.environ.get("GITHUB_REPO", "klrab3490/odoo-ops-suite")
     DISABLE_UPDATE_CHECK: bool = False
     DATA_DIR: str = os.environ.get(

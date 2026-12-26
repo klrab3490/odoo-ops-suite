@@ -65,7 +65,7 @@ Connects directly to your Odoo ERP via XML-RPC to audit, track, and verify custo
 - **Queue Flusher**: Force Odoo to flush and send all pending outgoing emails immediately (`/api/v1/emails/flush-queue`).
 - **Customer SOA Management**: Query balances, open invoices, aging buckets, generate PDFs, and send statements.
     """,
-    version="1.0.0",
+    version=settings.APP_VERSION,
     lifespan=lifespan,
     dependencies=[Depends(verify_api_key)],
 )
@@ -119,5 +119,5 @@ def api_root():
         "dashboard": "/",
         "documentation": "/docs",
         "health": f"{settings.API_V1_PREFIX}/health",
-        "version": "1.0.0",
+        "version": settings.APP_VERSION,
     }
