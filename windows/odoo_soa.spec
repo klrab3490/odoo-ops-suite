@@ -1,24 +1,31 @@
 # -*- mode: python ; coding: utf-8 -*-
-from PyInstaller.utils.hooks import collect_all
+import os
+from PyInstaller.utils.hooks import collect_all, collect_submodules
+
+ROOT_DIR = os.path.abspath(os.path.join(SPECPATH, ".."))
 
 datas = [
-    ("../app/templates", "app/templates"),
+    (os.path.join(ROOT_DIR, "app", "templates"), os.path.join("app", "templates")),
 ]
 binaries = []
-hiddenimports = [
-    "uvicorn.logging",
-    "uvicorn.loops",
-    "uvicorn.loops.auto",
-    "uvicorn.protocols",
-    "uvicorn.protocols.http",
-    "uvicorn.protocols.http.auto",
-    "uvicorn.protocols.websockets",
-    "uvicorn.protocols.websockets.auto",
-    "uvicorn.lifespan",
-    "uvicorn.lifespan.on",
-]
+hiddenimports = (
+    collect_submodules("app")
+    + collect_submodules("uvicorn")
+    + [
+        "uvicorn.logging",
+        "uvicorn.loops",
+        "uvicorn.loops.auto",
+        "uvicorn.protocols",
+        "uvicorn.protocols.http",
+        "uvicorn.protocols.http.auto",
+        "uvicorn.protocols.websockets",
+        "uvicorn.protocols.websockets.auto",
+        "uvicorn.lifespan",
+        "uvicorn.lifespan.on",
+    ]
+)
 
-for pkg in ("fastapi", "pydantic", "pydantic_settings", "reportlab", "httpx", "aiosmtplib"):
+for pkg in ("fastapi", "pydantic", "pydantic_settings", "reportlab", "httpx", "aiosmtplib", "starlette", "jinja2", "certifi"):
     d, b, h = collect_all(pkg)
     datas += d
     binaries += b
@@ -26,7 +33,7 @@ for pkg in ("fastapi", "pydantic", "pydantic_settings", "reportlab", "httpx", "a
 
 a = Analysis(
     ["launcher.py"],
-    pathex=[".."],
+    pathex=[ROOT_DIR],
     binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
@@ -49,6 +56,7 @@ exe = EXE(
     strip=False,
     upx=True,
     console=True,
+    icon="app.ico",
 )
 coll = COLLECT(
     exe,

@@ -1,5 +1,5 @@
 """
-Windows Native Desktop Launcher for Odoo SOA & Summary Dashboard.
+Windows Native Desktop Launcher for Odoo Ops Suite.
 Starts FastAPI (uvicorn) + Next.js standalone UI, persists user data in
 %LOCALAPPDATA%\\OdooSOA\\data, and opens the dashboard in Edge App Mode (or default browser).
 """
@@ -10,7 +10,7 @@ import subprocess
 import sys
 import threading
 import time
-import urllib.request
+import traceback
 import webbrowser
 
 
@@ -25,6 +25,27 @@ def _get_data_dir() -> str:
     data_dir = os.path.join(local_app_data, "OdooSOA", "data")
     os.makedirs(data_dir, exist_ok=True)
     return data_dir
+
+
+# Ensure DATA_DIR and sys.path are set before importing app.main
+_BASE_DIR = _get_base_dir()
+_DATA_DIR = _get_data_dir()
+os.environ["DATA_DIR"] = _DATA_DIR
+os.environ.setdefault("PYTHONUNBUFFERED", "1")
+if _BASE_DIR not in sys.path:
+    sys.path.insert(0, _BASE_DIR)
+
+
+def _log(msg: str) -> None:
+    log_path = os.path.join(_DATA_DIR, "launcher.log")
+    timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
+    line = f"[{timestamp}] {msg}"
+    print(line, flush=True)
+    try:
+        with open(log_path, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+    except Exception:
+        pass
 
 
 def _wait_for_port(host: str, port: int, timeout: float = 25.0) -> bool:
@@ -55,17 +76,12 @@ def _open_app_window(url: str) -> None:
 
 
 def main() -> None:
-    base_dir = _get_base_dir()
-    data_dir = _get_data_dir()
-
     api_port = int(os.environ.get("PORT", "9000"))
     ui_port = int(os.environ.get("UI_PORT", "3004"))
-
-    os.environ["DATA_DIR"] = data_dir
     os.environ["PORT"] = str(api_port)
-    os.environ.setdefault("PYTHONUNBUFFERED", "1")
 
-    # Start FastAPI backend in background thread
+    _log(f"Starting Odoo Ops Suite (base={_BASE_DIR}, data={_DATA_DIR})...")
+
     import uvicorn
     from app.main import app as fastapi_app
 
@@ -79,11 +95,12 @@ def main() -> None:
     api_thread = threading.Thread(target=api_server.run, daemon=True)
     api_thread.start()
 
-    _wait_for_port("127.0.0.1", api_port, timeout=20.0)
+    if not _wait_for_port("127.0.0.1", api_port, timeout=20.0):
+        raise RuntimeError(f"FastAPI backend failed to bind on 127.0.0.1:{api_port}")
 
     # Start Next.js standalone UI
-    ui_dir = os.path.join(base_dir, "ui")
-    node_exe = os.path.join(base_dir, "node", "node.exe")
+    ui_dir = os.path.join(_BASE_DIR, "ui")
+    node_exe = os.path.join(_BASE_DIR, "node", "node.exe")
     if not os.path.exists(node_exe):
         node_exe = shutil.which("node") or "node"
 
@@ -102,21 +119,23 @@ def main() -> None:
             env=ui_env,
             creationflags=creation_flags,
         )
-        _wait_for_port("127.0.0.1", ui_port, timeout=25.0)
+        if not _wait_for_port("127.0.0.1", ui_port, timeout=25.0):
+            _log(f"Warning: UI server did not respond on 127.0.0.1:{ui_port} within 25s")
         target_url = f"http://127.0.0.1:{ui_port}"
     else:
+        _log(f"Warning: Next.js server.js not found at {server_js}; falling back to API URL.")
         target_url = f"http://127.0.0.1:{api_port}"
 
     _open_app_window(target_url)
 
-    print(f"Odoo SOA & Summary Dashboard running at {target_url}")
-    print(f"Data & DB directory: {data_dir}")
+    _log(f"Odoo Ops Suite running at {target_url}")
     print("Close this window or press Ctrl+C to stop the server.")
 
     try:
         while True:
             time.sleep(1.0)
             if ui_proc and ui_proc.poll() is not None:
+                _log(f"UI process exited with code {ui_proc.returncode}")
                 break
     except KeyboardInterrupt:
         pass
@@ -127,4 +146,14 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception:
+        err = traceback.format_exc()
+        _log(f"FATAL ERROR:\n{err}")
+        print(f"\nLog saved to: {os.path.join(_DATA_DIR, 'launcher.log')}")
+        try:
+            input("Press Enter to close...")
+        except EOFError:
+            pass
+        sys.exit(1)

@@ -4,11 +4,13 @@
 
 [Setup]
 AppId={{8E3C6B41-9A2B-4E11-8B7C-3F2A1D9E7C01}
-AppName=Odoo SOA & Summary Dashboard
+AppName=Odoo Ops Suite
 AppVersion={#MyAppVersion}
 AppPublisher=Obaid Gases LLC
 DefaultDirName={localappdata}\Programs\OdooSOA
-DefaultGroupName=Odoo SOA Dashboard
+DefaultGroupName=Odoo Ops Suite
+SetupIconFile=app.ico
+UninstallDisplayIcon={app}\OdooSOA.exe
 OutputDir=..\release-assets
 OutputBaseFilename=OdooSOA-Setup-v{#MyAppVersion}
 Compression=lzma2/fast
@@ -23,8 +25,8 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Source: "..\dist\OdooSOA\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\Odoo SOA Dashboard"; Filename: "{app}\OdooSOA.exe"
-Name: "{autodesktop}\Odoo SOA Dashboard"; Filename: "{app}\OdooSOA.exe"; Tasks: desktopicon
+Name: "{group}\Odoo Ops Suite"; Filename: "{app}\OdooSOA.exe"; IconFilename: "{app}\OdooSOA.exe"
+Name: "{autodesktop}\Odoo Ops Suite"; Filename: "{app}\OdooSOA.exe"; IconFilename: "{app}\OdooSOA.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\OdooSOA.exe"; Description: "Launch Odoo SOA Dashboard"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\OdooSOA.exe"; Description: "Launch Odoo Ops Suite"; Flags: nowait postinstall skipifsilent
