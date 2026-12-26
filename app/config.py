@@ -25,6 +25,9 @@ class Settings(BaseSettings):
     APP_VERSION: str = os.environ.get("APP_VERSION") or _read_pyproject_version()
     GITHUB_REPO: str = os.environ.get("GITHUB_REPO", "klrab3490/odoo-ops-suite")
     DISABLE_UPDATE_CHECK: bool = False
+    AUTO_SYNC_ENABLED: bool = True
+    AUTO_SYNC_HOUR: int = 8
+    AUTO_SYNC_MINUTE: int = 0
     DATA_DIR: str = os.environ.get(
         "DATA_DIR",
         os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"),
