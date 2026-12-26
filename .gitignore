@@ -14,3 +14,7 @@ frontend/out/
 # Per-instance local state (see app/services/instance_scope.py)
 app/data/skipped_accounts_*.json
 app/data/*.adopted
+# Coverage output
+.coverage
+coverage.md
+coverage.xml
