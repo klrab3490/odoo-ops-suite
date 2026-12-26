@@ -6,6 +6,7 @@ __pycache__/
 *.log
 *.db
 *.sqlite3
+app/data/setup_config.json
 .DS_Store
 frontend/node_modules/
 frontend/.next/
