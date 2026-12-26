@@ -20,7 +20,7 @@ GIT_USER_EMAIL := abrahul02@gmail.com
 
 help: ## Show this help message
 	@echo "Available commands (override port anytime with PORT=xxxx):"
-	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2}'
+	@grep -hE '^[a-zA-Z_-]+:.*?## .*$$' $(firstword $(MAKEFILE_LIST)) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2}'
 
 # ------------------------------------------------------------------------------
 # Environment & Dependencies (Managed by UV)
