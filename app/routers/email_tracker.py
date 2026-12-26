@@ -1,10 +1,14 @@
 import logging
 from typing import Optional, List, Dict, Any, Literal
 from fastapi import APIRouter, HTTPException, Query, Body, Path
-from app.config import settings
 from app.odoo.email_tracker import email_tracker_service, REMINDER_TEMPLATES
 from app.services.cache_service import cache_service
-from app.services.scheduler_service import build_audit_cache_key
+from app.services.scheduler_service import (
+    build_audit_cache_key,
+    fetch_and_store_audit,
+    invalidate_audit_cache,
+    snapshot_is_fresh,
+)
 from app.services.skip_service import skip_service
 from app.services.recipient_db import recipient_db
 from app.schemas.tracker import (
@@ -19,9 +23,7 @@ router = APIRouter(prefix="/emails", tags=["Outstanding SOA Email Delivery & Aud
 
 
 def _invalidate_audit_cache() -> None:
-    url = (settings.ODOO_URL or "").rstrip("/")
-    db = settings.ODOO_DB or ""
-    cache_service.invalidate_prefix(f"audit:{url}|{db}:")
+    invalidate_audit_cache()
 
 
 @router.get("/audit-outstanding", summary="Audit Delivery for All Outstanding Customers")
@@ -51,7 +53,7 @@ def audit_outstanding_customers(
 
         if not refresh:
             snap = cache_service.get_snapshot(cache_key)
-            if snap is not None:
+            if snap is not None and snapshot_is_fresh(snap):
                 return {
                     **snap["data"],
                     "cache_meta": {
@@ -61,16 +63,16 @@ def audit_outstanding_customers(
                     },
                 }
 
-        data = email_tracker_service.audit_partner_outstanding_emails(
-            min_balance=balance_val,
-            target_date=target,
-            min_invoice_age_days=min_invoice_age_days,
+        saved = fetch_and_store_audit(
+            balance_val,
+            target,
+            min_invoice_age_days,
+            effective_type,
+            source="manual",
             debitor_only=debitor_only,
-            partner_type=partner_type,
         )
-        saved = cache_service.save_snapshot(cache_key, data, source="manual")
         return {
-            **data,
+            **saved["data"],
             "cache_meta": {
                 "cached": False,
                 "updated_at": saved["updated_at"],

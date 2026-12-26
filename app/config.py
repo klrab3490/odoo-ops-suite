@@ -28,6 +28,8 @@ class Settings(BaseSettings):
     AUTO_SYNC_ENABLED: bool = True
     AUTO_SYNC_HOUR: int = 8
     AUTO_SYNC_MINUTE: int = 0
+    # Stored audit snapshots older than this are refetched from Odoo (0 disables the limit).
+    AUDIT_CACHE_MAX_AGE_HOURS: int = 24
     DATA_DIR: str = os.environ.get(
         "DATA_DIR",
         os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"),

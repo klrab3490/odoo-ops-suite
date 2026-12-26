@@ -3,6 +3,7 @@ import logging
 import os
 import sqlite3
 import threading
+import time
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
@@ -21,6 +22,9 @@ class SnapshotCacheService:
     def __init__(self, db_path: Optional[str] = None):
         self._explicit_db_path = db_path
         self._lock = threading.Lock()
+        # prefix -> time.monotonic() of the last invalidation, so a fetch that started
+        # before a mutation cannot store its (now stale) result afterwards.
+        self._invalidated_at: Dict[str, float] = {}
         self._ensure_storage()
 
     @property
@@ -69,11 +73,25 @@ class SnapshotCacheService:
         cache_key: str,
         data: Dict[str, Any],
         source: str = "manual",
+        fetch_started_at: Optional[float] = None,
     ) -> Dict[str, Any]:
-        """Insert or replace a snapshot in temporary storage."""
+        """
+        Insert or replace a snapshot in temporary storage.
+
+        Pass `fetch_started_at` (a `time.monotonic()` value taken before fetching) to
+        skip the save when the key was invalidated while the fetch was running; the
+        result then has `"saved": False`.
+        """
         self._ensure_storage()
         now_iso = datetime.now(timezone.utc).isoformat()
         payload_str = json.dumps(data)
+        with self._lock:
+            if fetch_started_at is not None and any(
+                cache_key.startswith(prefix) and inv_at >= fetch_started_at
+                for prefix, inv_at in self._invalidated_at.items()
+            ):
+                logger.info(f"Not storing snapshot {cache_key}: invalidated while it was being fetched.")
+                return {"data": data, "source": source, "updated_at": now_iso, "saved": False}
         with self._lock, sqlite3.connect(self.db_path) as conn:
             conn.execute(
                 """
@@ -91,15 +109,18 @@ class SnapshotCacheService:
             "data": data,
             "source": source,
             "updated_at": now_iso,
+            "saved": True,
         }
 
     def invalidate_prefix(self, prefix: str) -> int:
         """Delete all cached snapshots matching a key prefix (e.g. after a mutation)."""
         self._ensure_storage()
         with self._lock, sqlite3.connect(self.db_path) as conn:
+            self._invalidated_at[prefix] = time.monotonic()
+            # Exact prefix match: LIKE would treat '_' and '%' in DB names as wildcards.
             cur = conn.execute(
-                "DELETE FROM cached_snapshots WHERE cache_key LIKE ?",
-                (f"{prefix}%",),
+                "DELETE FROM cached_snapshots WHERE substr(cache_key, 1, ?) = ?",
+                (len(prefix), prefix),
             )
             conn.commit()
             return cur.rowcount or 0

@@ -1,13 +1,39 @@
 import logging
 import threading
-from datetime import datetime, timedelta
-from typing import Optional
+import time
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, Optional
 
 from app.config import settings
 from app.odoo.email_tracker import email_tracker_service
 from app.services.cache_service import cache_service
+from app.services.instance_scope import current_instance_scope
 
 logger = logging.getLogger("app.services.scheduler")
+
+
+def resolve_period_for_key(period: Optional[str]) -> str:
+    """
+    Turn relative periods into the concrete dates they mean today, so a snapshot of
+    'today' or 'this_month' is never served on a later day or month.
+    Mirrors how EmailTrackerService.audit_partner_outstanding_emails reads `target_date`.
+    """
+    clean = (period or "this_month").strip().lower()
+    now = datetime.now()
+    if clean == "today":
+        return now.strftime("%Y-%m-%d")
+    if clean in ("this_month", "month", "current_month", ""):
+        return now.strftime("%Y-%m")
+    if clean in ("all", "all_time", "history"):
+        return "all"
+    return clean
+
+
+def audit_cache_prefix(url: Optional[str] = None, db: Optional[str] = None) -> str:
+    """Key prefix shared by every audit snapshot of one Odoo instance/DB."""
+    if url is None and db is None:
+        url, db = current_instance_scope()
+    return f"audit:{(url or '').rstrip('/')}|{db or ''}:"
 
 
 def build_audit_cache_key(
@@ -17,9 +43,67 @@ def build_audit_cache_key(
     partner_type: str,
 ) -> str:
     """Build a deterministic cache key scoped to the active Odoo instance/DB and filters."""
-    url = (settings.ODOO_URL or "").rstrip("/")
-    db = settings.ODOO_DB or ""
-    return f"audit:{url}|{db}:{min_balance}:{period}:{min_invoice_age_days}:{partner_type}"
+    return (
+        f"{audit_cache_prefix()}{min_balance}:{resolve_period_for_key(period)}:"
+        f"{min_invoice_age_days}:{partner_type}"
+    )
+
+
+def invalidate_audit_cache() -> None:
+    """Drop the active instance's stored audit snapshots (call after any mutation they reflect)."""
+    try:
+        cache_service.invalidate_prefix(audit_cache_prefix())
+    except Exception as exc:
+        logger.warning(f"Could not invalidate audit cache: {exc}")
+
+
+def snapshot_is_fresh(snap: Dict[str, Any]) -> bool:
+    """False when a stored snapshot is older than AUDIT_CACHE_MAX_AGE_HOURS (or unreadable)."""
+    max_age_hours = settings.AUDIT_CACHE_MAX_AGE_HOURS
+    if not max_age_hours or max_age_hours <= 0:
+        return True
+    try:
+        updated = datetime.fromisoformat(snap["updated_at"])
+        if updated.tzinfo is None:
+            updated = updated.replace(tzinfo=timezone.utc)
+    except Exception:
+        return False
+    return datetime.now(timezone.utc) - updated <= timedelta(hours=max_age_hours)
+
+
+def fetch_and_store_audit(
+    min_balance: float,
+    period: str,
+    min_invoice_age_days: int,
+    partner_type: str,
+    source: str,
+    debitor_only: Optional[bool] = None,
+) -> Dict[str, Any]:
+    """
+    Fetch an audit live from Odoo and store it. The key and instance are captured before
+    fetching: if the active instance changes, or the cache is invalidated, while the
+    fetch runs, the result is returned but not stored under the wrong (or a stale) key.
+    Returns the cache_service save result (`data`, `source`, `updated_at`, `saved`).
+    """
+    scope = current_instance_scope()
+    cache_key = build_audit_cache_key(min_balance, period, min_invoice_age_days, partner_type)
+    started = time.monotonic()
+    data = email_tracker_service.audit_partner_outstanding_emails(
+        min_balance=min_balance,
+        target_date=period,
+        min_invoice_age_days=min_invoice_age_days,
+        debitor_only=debitor_only,
+        partner_type=partner_type,
+    )
+    if current_instance_scope() != scope:
+        logger.info(f"Active Odoo instance changed during audit fetch; not storing {cache_key}.")
+        return {
+            "data": data,
+            "source": source,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+            "saved": False,
+        }
+    return cache_service.save_snapshot(cache_key, data, source=source, fetch_started_at=started)
 
 
 def run_scheduled_audit_sync(source: str = "scheduled") -> bool:
@@ -28,16 +112,10 @@ def run_scheduled_audit_sync(source: str = "scheduled") -> bool:
         return False
 
     try:
-        data = email_tracker_service.audit_partner_outstanding_emails(
-            min_balance=0.01,
-            target_date="this_month",
-            min_invoice_age_days=30,
-            partner_type="debtor",
-        )
-        key = build_audit_cache_key(0.01, "this_month", 30, "debtor")
-        cache_service.save_snapshot(key, data, source=source)
-        logger.info(f"Completed {source} Odoo audit sync into temporary storage.")
-        return True
+        result = fetch_and_store_audit(0.01, "this_month", 30, "debtor", source=source)
+        if result.get("saved"):
+            logger.info(f"Completed {source} Odoo audit sync into temporary storage.")
+        return bool(result.get("saved"))
     except Exception as exc:
         logger.warning(f"Scheduled Odoo audit sync ({source}) failed: {exc}")
         return False

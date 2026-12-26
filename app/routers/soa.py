@@ -9,6 +9,7 @@ from app.schemas.email import (
     BatchSOAResponse,
 )
 from app.services.soa_workflow import soa_workflow
+from app.services.scheduler_service import invalidate_audit_cache
 
 logger = logging.getLogger("api.soa")
 router = APIRouter(prefix="/soa", tags=["SOA Emailing Operations"])
@@ -28,6 +29,8 @@ async def send_customer_soa(
     """
     try:
         result = await soa_workflow.process_single_customer_soa(partner_id, request)
+        if result.status == "sent":
+            invalidate_audit_cache()
         if result.status == "failed":
             raise HTTPException(status_code=500, detail=result.message)
         return result
@@ -47,7 +50,10 @@ async def send_batch_soa(
     Optionally filter by minimum balance, overdue only, or specific list of partner IDs.
     """
     try:
-        return await soa_workflow.process_batch_soa(request)
+        response = await soa_workflow.process_batch_soa(request)
+        if not request.dry_run:
+            invalidate_audit_cache()
+        return response
     except Exception as e:
         logger.error(f"Error in batch SOA processing: {e}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -57,6 +63,8 @@ async def _run_background_batch(job_id: str, request: BatchSOARequest):
     try:
         batch_jobs[job_id]["status"] = "in_progress"
         response = await soa_workflow.process_batch_soa(request)
+        if not request.dry_run:
+            invalidate_audit_cache()
         batch_jobs[job_id]["status"] = "completed"
         batch_jobs[job_id]["result"] = response.model_dump()
     except Exception as e:
