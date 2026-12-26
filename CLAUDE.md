@@ -58,7 +58,7 @@ npm run build                # CI build check
 ## Workflow rules (from `.cursor/rules/require-approval-before-git.mdc`)
 
 - Use a dedicated branch for each piece of work (`feat/`, `fix/`, `chore/`, `ci/`; CI runs on these). **Ask the user before committing or pushing.** When the work is finished, push and open a PR to `main`. PRs are squash-merged.
-- Releases come from a `v*.*.*` tag on `main`. A version bump must update all of these: `pyproject.toml`, `frontend/package.json`, the fallback in `app/config.py` `_read_pyproject_version()`, `.github/workflows/windows-docker-release.yml` and `windows/installer.iss`.
+- Releases come from a `v*.*.*` tag on `main`. A version bump must update `pyproject.toml`, `frontend/package.json` and the fallback in `app/config.py` `_read_pyproject_version()`. The release workflow reads the version from the tag (or `pyproject.toml`) and passes it to `windows/installer.iss` as `MyAppVersion`, so neither file needs editing.
 
 ## Committing and pushing changes
 
